@@ -19,7 +19,8 @@ body {
   background: var(--st-bg, linear-gradient(180deg, #f0f6fc 0%, #ebf3fa 100%));
   color: var(--text);
   font-family: "DM Sans", Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
-  overscroll-behavior-y: none;
+  /* Keep the browser's native pull-to-refresh gesture available at page top. */
+  overscroll-behavior-y: auto;
 }
 
 .material-symbols-outlined {

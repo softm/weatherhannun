@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var STORAGE_KEY = 'weatherhannun:screen-weather:v1';
-  var defaults = {enabled: true, displaySeconds: 0, cooldownMinutes: 30};
+  var defaults = {enabled: true, displaySeconds: 0, cooldownMinutes: 0};
   var nativeState = null;
   var nativeWidgetState = null;
   var latestWeather = null;
@@ -27,7 +27,7 @@
     return {
       enabled: value.enabled !== false,
       displaySeconds: allowed(value.displaySeconds, [0, 3, 5, 10], 0),
-      cooldownMinutes: allowed(value.cooldownMinutes, [0, 15, 30, 60], 30)
+      cooldownMinutes: allowed(value.cooldownMinutes, [0, 15, 30, 60], 0)
     };
   }
   function readLocal() {

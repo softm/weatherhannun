@@ -59,6 +59,16 @@
     return parts.join(' · ');
   }
 
+  function preview(item){
+    window.dispatchEvent(new CustomEvent('weatherhannun:hour-preview',{detail:{
+      active:true,time:item.time,temperature:item.temp,code:item.code,isDay:item.isDay
+    }}));
+  }
+
+  function clearPreview(){
+    window.dispatchEvent(new CustomEvent('weatherhannun:hour-preview',{detail:{active:false}}));
+  }
+
   function render(payload){
     var core=window.WeatherDayFlowCore;
     if(!core||!payload||!payload.weather)return;
@@ -94,10 +104,10 @@
     }
     function select(index,focus){
       index=Math.max(0,Math.min(segments.length-1,index));
-      if(index===activeIndex&&!popover.hidden)return;
+      var item=result.timeline[index],segment=segments[index];
+      if(index===activeIndex&&!popover.hidden){if(scrubbing)preview(item);return;}
       segments.forEach(function(segment,i){var selected=i===index;segment.classList.toggle('is-selected',selected);segment.setAttribute('aria-pressed',selected?'true':'false');});
       activeIndex=index;
-      var item=result.timeline[index],segment=segments[index];
       popover.className='day-flow-scrub-popover '+item.kind;
       popover.querySelector('[data-day-popover-time]').textContent=detailStamp(item.time);
       popover.querySelector('[data-day-popover-detail]').textContent=timelineDetail(item);
@@ -105,6 +115,7 @@
       positionPopover(segment);
       if(focus)segment.focus({preventScroll:true});
       clearTimeout(hideTimer);
+      if(scrubbing)preview(item);
     }
     function indexAt(clientX){
       var rect=line.getBoundingClientRect(),ratio=(clientX-rect.left)/Math.max(1,rect.width);
@@ -124,6 +135,7 @@
       if(!scrubbing)return;
       scrubbing=false;line.classList.remove('is-scrubbing');
       if(line.hasPointerCapture(event.pointerId))line.releasePointerCapture(event.pointerId);
+      clearPreview();
       hideLater();
     };
     line.onpointerover=function(event){if(event.pointerType==='mouse'&&!scrubbing){var segment=event.target.closest('.day-flow-segment');if(segment)select(Number(segment.dataset.index));}};
@@ -149,5 +161,5 @@
   }
 
   window.addEventListener('weatherhannun:data',function(event){latest=event.detail;render(latest);});
-  window.addEventListener('weatherhannun:stitch-ready',function(){if(host&&host.isConnected)host.remove();host=null;if(latest)render(latest);});
+  window.addEventListener('weatherhannun:stitch-ready',function(){clearPreview();if(host&&host.isConnected)host.remove();host=null;if(latest)render(latest);});
 })();

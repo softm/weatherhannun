@@ -33,7 +33,7 @@
   <link rel="preload" as="style" data-hannun-style onload="this.onload=null;this.rel='stylesheet'" href="./location-manager.css?v=24">
   <link rel="preload" as="style" data-hannun-style onload="this.onload=null;this.rel='stylesheet'" href="./region-search.css?v=17">
   <link rel="preload" as="style" data-hannun-style onload="this.onload=null;this.rel='stylesheet'" href="./startup-briefing.css?v=46">
-  <link rel="preload" as="style" data-hannun-style onload="this.onload=null;this.rel='stylesheet'" href="./stitch-mobile.css?v=21">
+  <link rel="preload" as="style" data-hannun-style onload="this.onload=null;this.rel='stylesheet'" href="./stitch-mobile.css?v=22">
   <link rel="preload" as="style" data-hannun-style onload="this.onload=null;this.rel='stylesheet'" href="./settings.css?v=38">
   <link rel="preload" as="style" data-hannun-style onload="this.onload=null;this.rel='stylesheet'" href="./screen-weather-settings.css?v=34">
   <link rel="preload" as="style" data-hannun-style onload="this.onload=null;this.rel='stylesheet'" href="./agriculture-planner.css?v=34">
@@ -77,12 +77,12 @@
   <script defer src="./action-progress.js?v=40"></script>
   <script defer src="./header-menu.js?v=2"></script>
   <script defer src="./day-flow-core.js?v=4"></script>
-  <script defer src="./day-flow-ui.js?v=7"></script>
+  <script defer src="./day-flow-ui.js?v=8"></script>
   <script defer src="./activity-interests-core.js?v=1"></script>
   <script defer src="./national-weather-core.js?v=2"></script>
   <script defer src="./hourly-explorer-core.js?v=2"></script>
   <script defer src="./hourly-explorer.js?v=3"></script>
-  <script defer src="./app.js?v=59"></script>
+  <script defer src="./app.js?v=61"></script>
   <script defer src="./official-data-ui.js?v=44"></script>
   <script defer src="./official-warning-details.js?v=1"></script>
   <script defer src="./location-core.js?v=18"></script>
@@ -96,10 +96,10 @@
   <script defer src="./region-search-ui.js?v=19"></script>
   <script defer src="./rain-decision-core.js?v=32"></script>
   <script defer src="./outfit-decision-core.js?v=31"></script>
-  <script defer src="./stitch-today.js?v=47"></script>
+  <script defer src="./stitch-today.js?v=48"></script>
   <script defer src="./rain-decision-ui.js?v=25"></script>
   <script defer src="./outfit-decision-ui.js?v=26"></script>
-  <script defer src="./screen-weather-settings.js?v=41"></script>
+  <script defer src="./screen-weather-settings.js?v=42"></script>
   <script defer src="./agriculture-planner.js?v=35"></script>
   <script defer src="./startup-briefing.js?v=46"></script>
   <script defer src="./account-header.js?v=9"></script>
@@ -401,7 +401,7 @@
             <label class="screen-weather-toggle"><span><b>화면 켤 때 표시</b><small>기본 ON · 첫 실행에서 오버레이 권한 안내</small></span><input id="screenWeatherEnabled" type="checkbox" role="switch" aria-describedby="screenWeatherSupportNote"></label>
             <div class="screen-weather-options">
               <label>표시 시간<select id="screenWeatherDuration"><option value="0" selected>직접 닫기</option><option value="3">3초</option><option value="5">5초</option><option value="10">10초</option></select></label>
-              <label>재표시 제한<select id="screenWeatherCooldown"><option value="0">매번</option><option value="15">15분</option><option value="30" selected>30분</option><option value="60">60분</option></select></label>
+              <label>재표시 제한<select id="screenWeatherCooldown"><option value="0" selected>매번</option><option value="15">15분</option><option value="30">30분</option><option value="60">60분</option></select></label>
             </div>
             <div class="settings-actions screen-weather-actions"><button type="button" id="screenWeatherPermission"><span class="material-symbols-outlined" aria-hidden="true">layers</span>오버레이 권한</button><button type="button" id="screenWeatherPreview" class="secondary"><span class="material-symbols-outlined" aria-hidden="true">preview</span>미리보기</button></div>
             <p id="screenWeatherSupportNote" class="screen-weather-note" aria-live="polite">Android 앱 지원 상태를 확인하고 있습니다.</p>

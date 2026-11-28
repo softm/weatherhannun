@@ -1,15 +1,15 @@
 "use strict";
-const CACHE="weatherhannun-shell-v112-location-dialog-focus";
+const CACHE="weatherhannun-shell-v115-hour-preview";
 const BASE=self.registration.scope;
 const SHELL=[
   "./hourly-explorer-core.js?v=2","./hourly-explorer.js?v=3","./mobile-experience.css?v=5",
   "./national-weather-core.js?v=2",
   "./activity-interests-core.js?v=1",
-  "./","./index.html","./styles.css","./header-menu.css?v=1","./header-menu.js?v=2","./clean-weather.css?v=5","./action-progress.css?v=40","./action-progress.js?v=40","./day-flow.css?v=7","./day-flow-core.js?v=4","./day-flow-ui.js?v=7","./national-map.css?v=44","./startup-briefing.css?v=46","./startup-briefing-core.js?v=46","./startup-briefing.js?v=46","./stitch-theme.css?v=18","./stitch-mobile.css?v=21",
-  "./settings.css?v=38","./screen-weather-settings.css?v=34","./screen-weather-settings.js?v=41","./account-header.js?v=9",
+  "./","./index.html","./styles.css","./header-menu.css?v=1","./header-menu.js?v=2","./clean-weather.css?v=5","./action-progress.css?v=40","./action-progress.js?v=40","./day-flow.css?v=7","./day-flow-core.js?v=4","./day-flow-ui.js?v=8","./national-map.css?v=44","./startup-briefing.css?v=46","./startup-briefing-core.js?v=46","./startup-briefing.js?v=46","./stitch-theme.css?v=18","./stitch-mobile.css?v=22",
+  "./settings.css?v=38","./screen-weather-settings.css?v=34","./screen-weather-settings.js?v=42","./account-header.js?v=9",
   "./agriculture-planner.css?v=34","./agriculture-planner-core.js?v=34","./agriculture-planner.js?v=35",
   "./weather-icons.css?v=17","./weather-icons.js?v=17","./stitch-layout.js?v=18",
-  "./stitch-today.template.html?v=43","./stitch-today.js?v=47","./stitch-today.css?v=25",
+  "./stitch-today.template.html?v=43","./stitch-today.js?v=48","./stitch-today.css?v=25",
   "./stitch-today.utilities.css","./rain-decision-core.js?v=32","./rain-decision-ui.js?v=25",
   "./rain-decision.css?v=22","./outfit-decision-core.js?v=31","./outfit-decision-ui.js?v=26",
   "./outfit-decision.css?v=24","./daily-delta-core.js?v=27","./daily-delta-ui.js?v=29",
@@ -23,7 +23,7 @@ const SHELL=[
   "./data/korea-regions-202602.json","./region-search-core.js?v=16","./region-search-ui.js?v=19",
   "./region-search.css?v=17","./location-core.js?v=18","./reverse-geocode.js","./location-manager.js?v=25","./personal-sync.js?v=3",
   "./location-manager.css?v=24","./briefing-core.js?v=33","./briefing-highlights.js?v=20","./briefing-ui.js?v=22",
-  "./briefing-ui.css?v=23","./briefing-hub.css?v=3","./briefing-hub-core.js?v=1","./briefing-hub.js?v=2","./briefing-highlights.css?v=20","./app.js?v=59","./alert-rules-core.js?v=34",
+  "./briefing-ui.css?v=23","./briefing-hub.css?v=3","./briefing-hub-core.js?v=1","./briefing-hub.js?v=2","./briefing-highlights.css?v=20","./app.js?v=61","./alert-rules-core.js?v=34",
   "./forecast-insights.js?v=41","./forecast-insights.css?v=27","./manifest.webmanifest?v=18",
   "./dialog-inspired-theme.css?v=1","./icon.svg?v=18","./data-status.html","./official-rights.html"
 ].map(x=>new URL(x,BASE).href);

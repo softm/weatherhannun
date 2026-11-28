@@ -3,6 +3,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var PROVIDER = window.WeatherProviderCore;
   var MAX_SAVED_FORECAST_AGE_MS = 60 * 60 * 1000;
+  var MAX_PROVIDER_FALLBACK_AGE_MS = 24 * 60 * 60 * 1000;
   var MAX_FUTURE_CLOCK_SKEW_MS = 10 * 60 * 1000;
   var CITY_LIST = [
     { name: "서산", lat: 36.7845, lon: 126.4503 },
@@ -95,7 +96,10 @@
     var canonical=await getJson(PROVIDER.buildForecastUrl(loc),timeoutMs);
     var fetchedAt=canonical.source?.fetchedAt||null;
     var stale=canonical.stale===true||canonical.cache?.fallback===true;
-    if(!freshForecastTimestamp(fetchedAt)||(stale&&!options?.allowStale)) {
+    var fetchedTime=Date.parse(fetchedAt||"");
+    var fallbackAge=Date.now()-fetchedTime;
+    var usableFallback=stale&&options?.allowStale&&Number.isFinite(fetchedTime)&&fallbackAge>=-MAX_FUTURE_CLOCK_SKEW_MS&&fallbackAge<=MAX_PROVIDER_FALLBACK_AGE_MS;
+    if((!freshForecastTimestamp(fetchedAt)&&!usableFallback)||(stale&&!options?.allowStale)) {
       throw new Error("최신 예보가 아직 준비되지 않았습니다.");
     }
     return {
@@ -175,7 +179,10 @@
     // 캐시 복원 시 첫 화면은 이미 준비됐다. 서버 갱신은 상단 전체 진행 UI 없이 뒤에서 처리한다.
     var progressId=restoredCache?null:window.WeatherActionProgress?.begin("날씨 정보를 불러오는 중…");
     try {
-      var result=await fetchUnifiedWeather(loc,restoredCache?6500:12000);
+      // The provider may return its last validated forecast while a background
+      // refresh is queued. Render it with an explicit stale label instead of
+      // leaving a first-install user on an empty connection-failure screen.
+      var result=await fetchUnifiedWeather(loc,restoredCache?6500:12000,{allowStale:true});
       if(ticket!==STATE.ticket)return;
       var weather=result.weather;
       var airCandidate=result.air;
@@ -210,15 +217,22 @@
     }
   }
   function text(id,value){$(id).textContent=value;}
+  function hourPreviewLabel(time){
+    return typeof time==='string'&&time.includes('T')?time.slice(11,13)+'시':'선택 시간';
+  }
+  function renderPrimaryWeather(current,previewTime){
+    if(!current)return;
+    var shown=weatherSymbol(current.weather_code,current.is_day);
+    $("weatherIcon").innerHTML=shown.icon;
+    $("weatherIcon").dataset.weatherState=shown.key||"fallback";
+    text("currentTemp",num(current.temperature_2m));
+    text("weatherSummary",(previewTime?hourPreviewLabel(previewTime)+" · ":"")+shown.name);
+    text("feelsText",previewTime?"시간별 예보":"체감 "+num(current.apparent_temperature)+"°");
+  }
   function renderAll() {
     if(!STATE.weather)return;
     var w=STATE.weather,c=w.current,d=w.daily;
-    var now=weatherSymbol(c.weather_code,c.is_day);
-    $("weatherIcon").innerHTML=now.icon;
-    $("weatherIcon").dataset.weatherState=now.key||"fallback";
-    text("currentTemp",num(c.temperature_2m));
-    text("weatherSummary",now.name);
-    text("feelsText","체감 "+num(c.apparent_temperature)+"°");
+    renderPrimaryWeather(c);
     text("maxTemp",num(d.temperature_2m_max?.[0])+"°");
     text("minTemp",num(d.temperature_2m_min?.[0])+"°");
     text("sunTimes","일출 "+(d.sunrise?.[0]||"").slice(11,16)+" · 일몰 "+(d.sunset?.[0]||"").slice(11,16));
@@ -658,6 +672,12 @@
     document.querySelectorAll("[data-activity]").forEach(function(b){b.classList.toggle("active",b.dataset.activity===STATE.activity);});
     window.addEventListener("weatherhannun:change-location",function(ev){
       if(validLocation(ev.detail))applyLocation(ev.detail,true);
+    });
+    window.addEventListener("weatherhannun:hour-preview",function(ev){
+      var detail=ev.detail||{};
+      if(detail.active){
+        renderPrimaryWeather({temperature_2m:detail.temperature,weather_code:detail.code,is_day:detail.isDay},detail.time);
+      }else if(STATE.weather)renderPrimaryWeather(STATE.weather.current);
     });
     document.querySelectorAll("[data-view]").forEach(function(btn){btn.addEventListener("click",function(){setView(btn.dataset.view);});});
     document.querySelectorAll("[data-scroll-target]").forEach(function(btn){btn.addEventListener("click",function(){var id=btn.dataset.scrollTarget;requestAnimationFrame(function(){var target=$(id);if(target)target.scrollIntoView({behavior:"smooth",block:"start"});});});});

@@ -20,6 +20,18 @@
   if(window.WeatherIcons)return window.WeatherIcons.describe(code,day);
   return {name:'날씨 정보 없음',key:'unknown'};
  }
+ function hourPreviewLabel(time){
+  return typeof time==='string'&&time.includes('T')?time.slice(11,13)+'시':'선택 시간';
+ }
+ function renderPrimaryWeather(current,previewTime){
+  if(!nodes||!current)return;
+  var shown=condition(current.weather_code,current.is_day);
+  put(nodes.temperature,fmt(current.temperature_2m));
+  put(nodes.sky,(previewTime?hourPreviewLabel(previewTime)+' · ':'')+shown.name);
+  put(nodes.feels,previewTime?'시간별 예보':'체감 '+fmt(current.apparent_temperature,1)+'°');
+  nodes.hero?.classList.toggle('is-hour-preview',!!previewTime);
+  if(nodes.weatherVisual&&window.WeatherIcons)window.WeatherIcons.render(nodes.weatherVisual,current.weather_code,current.is_day,'weather-glyph--hero');
+ }
  function hours(w){
   var h=w.hourly||{}, ts=h.time||[],n=w.current?.time||'';
   var start=ts.findIndex(t=>t.slice(0,13)>=n.slice(0,13));if(start<0)start=0;
@@ -166,15 +178,12 @@
   if(!nodes||!data?.weather?.current)return;
   var w=data.weather,c=w.current,d=w.daily||{},h=hours(w),now=h[0]||{},
       current=condition(c.weather_code,c.is_day),loc=data.loc?.name||'현재 지역';
-  put(nodes.temperature,fmt(c.temperature_2m));
-  put(nodes.sky,current.name);
-  put(nodes.feels,'체감 '+fmt(c.apparent_temperature,1)+'°');
+  renderPrimaryWeather(c);
   put(nodes.high,'최고 '+fmt(cell(d.temperature_2m_max,0))+'°');
   put(nodes.low,'최저 '+fmt(cell(d.temperature_2m_min,0))+'°');
   put(nodes.updated,(data.status==='live'?'조회 ':'저장 ')+clock(data.at));
   put(nodes.source,data.status==='cached-error'?'연결 실패 · 저장된 예보':'기상 모델 예보 연결');
   nodes.source?.classList.toggle('stitch-state-error',data.status==='cached-error');
-  if(nodes.weatherVisual&&window.WeatherIcons)window.WeatherIcons.render(nodes.weatherVisual,c.weather_code,c.is_day,'weather-glyph--hero');
   var air=data.air?.current||{},pm=airGrade(air.pm10,[30,80,150]),fine=airGrade(air.pm2_5,[15,35,75]);
   put(nodes.airText,pm==='정보 없음'?'대기질 예측 정보 없음':pm.includes('나쁨')||fine.includes('나쁨')?'대기질 주의 · 활동 전 확인':'대기질 모델 예측 · 실외 활동 참고');
   put(nodes.airAdvice,pm==='정보 없음'?'대기질 정보를 다시 확인해 주세요.':pm.includes('나쁨')||fine.includes('나쁨')?'외출 전 마스크를 준비하고 환기는 짧게 하세요.':'환기와 야외활동에 무난해요.');
@@ -267,6 +276,11 @@
   }).catch(err=>{console.error('Stitch today fallback to existing dashboard',err);});
  }
  window.addEventListener('weatherhannun:data',e=>{latest=e.detail;if(view)render(latest);});
+ window.addEventListener('weatherhannun:hour-preview',e=>{
+  var detail=e.detail||{};
+  if(detail.active)renderPrimaryWeather({temperature_2m:detail.temperature,weather_code:detail.code,is_day:detail.isDay},detail.time);
+  else if(latest?.weather?.current)renderPrimaryWeather(latest.weather.current);
+ });
  window.addEventListener('weatherhannun:forecast-result',e=>{
   if(e.detail?.ok!==false||latest||window.__weatherhannunLatestData||!nodes)return;
   put(nodes.temperature,'--');put(nodes.sky,'예보 연결 실패');put(nodes.feels,'잠시 후 다시 시도해 주세요.');
