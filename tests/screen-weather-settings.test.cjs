@@ -13,6 +13,8 @@ test("screen weather defaults on and keeps Android overlay permission explicit",
   assert.match(html, /id="screenWeatherEnabled"[^>]*type="checkbox"[^>]*role="switch"/);
   assert.match(html, /기본 ON/);
   assert.match(script, /enabled:\s*true/);
+  assert.match(script, /cooldownMinutes:\s*0/);
+  assert.match(html, /value="0" selected>매번/);
   assert.match(script, /requestScreenWeatherPermission/);
   assert.match(script, /웹 브라우저에서는 동작하지 않습니다/);
   assert.match(script, /permissionScreenMode/);
@@ -26,6 +28,9 @@ test("duration and cooldown choices match WH-O01", () => {
   for (const value of ["0", "3", "5", "10", "15", "30", "60"]) {
     assert.ok(html.includes(`value="${value}"`), `missing option ${value}`);
   }
+  assert.match(html, /<option value="0" selected>매번<\/option>/);
+  assert.match(script, /cooldownMinutes:\s*0/);
+  assert.match(script, /allowed\(value\.cooldownMinutes, \[0, 15, 30, 60\], 0\)/);
   assert.match(script, /\[0, 3, 5, 10\]/);
   assert.match(script, /\[0, 15, 30, 60\]/);
 });
@@ -66,7 +71,7 @@ test("Android home widget receives current location and all three size fields", 
 test("offline shell contains both settings assets", () => {
   const html = read("index.html");
   const worker = read("sw.js");
-  for (const asset of ["screen-weather-settings.css?v=34", "screen-weather-settings.js?v=41"]) {
+  for (const asset of ["screen-weather-settings.css?v=34", "screen-weather-settings.js?v=42"]) {
     assert.ok(html.includes(asset));
     assert.ok(worker.includes(asset));
   }
