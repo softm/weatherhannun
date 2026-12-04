@@ -625,7 +625,11 @@
     }
   }
   function searchDialogOpen(){
-    $("locationDialog").showModal();
+    var dialog=$("locationDialog"),browse=dialog.querySelector(".location-browse-view"),results=$("searchResults");
+    dialog.scrollTop=0;
+    if(browse)browse.scrollTop=0;
+    if(results)results.scrollTop=0;
+    dialog.showModal();
     $("dialogClose").focus({preventScroll:true});
   }
   function renderPresets(){
