@@ -20,6 +20,13 @@ test("지역 관리 화면은 검색창 대신 닫기 버튼에 초점을 둔다
  assert.match(openDialog,/\$\("dialogClose"\)\.focus\(\{preventScroll:true\}\)/);
  assert.doesNotMatch(openDialog,/\$\("locationSearch"\)\.focus/);
 });
+test("지역 관리 화면은 열 때 목록 맨 위로 복원하고 본문만 세로 스크롤한다",()=>{
+ const openDialog=app.match(/function searchDialogOpen\(\)\{([\s\S]*?)\n  \}/)?.[1]||"";
+ assert.match(openDialog,/browse\.scrollTop=0/);
+ assert.match(styles,/#locationDialog\[open\]\{display:flex;flex-direction:column;overflow:hidden\}/);
+ assert.match(styles,/\.location-browse-view\{[^}]*min-height:0;[^}]*overflow-y:auto;[^}]*touch-action:pan-y/);
+ assert.match(styles,/#locationDialog\.is-searching \.region-result-list\{height:100%;max-height:none\}/);
+});
 function createHarness(){
   const nodes=new Map(),events=[],requests=[];
   function node(id){

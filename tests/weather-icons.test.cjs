@@ -56,7 +56,7 @@ test("all forecast surfaces load the shared inline SVG system", () => {
   const forecast = read("forecast-insights.js");
   const css = read("weather-icons.css");
 
-  assert.ok(html.indexOf("weather-icons.js?v=17") < html.indexOf("app.js?v=61"));
+  assert.ok(html.indexOf("weather-icons.js?v=17") < html.indexOf("app.js?v=62"));
   assert.ok(html.indexOf("weather-icons.css?v=17") > html.indexOf("stitch-mobile.css?v=22"));
   assert.match(app, /WeatherIcons\.markup/);
   assert.match(today, /WeatherIcons\.render/);

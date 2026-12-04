@@ -25,9 +25,9 @@ test('startup screen waits for forecast outcome, app styles and deployed version
   assert.match(html, /weatherhannun:forecast-result/);
   assert.match(html, /link\[data-hannun-style\]/);
   assert.match(html, /setTimeout\(\(\)=>f\(true\),15000\)/);
-  assert.match(html, /app\.js\?v=61/);
+  assert.match(html, /app\.js\?v=62/);
   assert.match(html, /stitch-today\.js\?v=48/);
-  assert.match(sw, /app\.js\?v=61/);
+  assert.match(sw, /app\.js\?v=62/);
   assert.match(sw, /stitch-today\.js\?v=48/);
 });
 
