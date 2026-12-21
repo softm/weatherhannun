@@ -61,6 +61,8 @@ jobs:
             -name '*.html' -o -name '*.css' -o -name '*.js' -o \
             -name '*.svg' -o -name '*.webmanifest' -o -name '*.txt' \
           \) -exec cp {} .pages-public/ \;
+          cp sitemap.xml .pages-public/
+          test -s .pages-public/robots.txt
           cp -R assets data .pages-public/
           test ! -e .pages-public/services
           test ! -e .pages-public/scripts
