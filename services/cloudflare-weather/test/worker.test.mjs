@@ -337,3 +337,27 @@ test("freshly fetched but expired issuance or horizon is not fresh",async()=>{
   assert.equal(forecastFreshness(oldIssue,"KR",now).reason,"issue_time_stale");
   assert.equal(forecastFreshness({...payload,hourly:[{time:new Date(now-1000).toISOString(),temperature:10}]},"KR",now).reason,"forecast_horizon_expired");
 });
+
+test("integrated freshness reads forecast and warning rows without lease, write, or upstream",async()=>{
+  const reads=[];
+  const DB={prepare:sql=>{
+    assert.match(sql,/^SELECT /);
+    return {bind:key=>({first:async()=>{
+      reads.push(key);
+      const data=key==="official_warnings_v1"?warningSnapshot(new Date(now).toISOString()):key.startsWith("kr_")?payload:{...payload,source:{...payload.source,provider:"met-no"}};
+      return {payload:JSON.stringify(data),fetched_at_ms:now};
+    }})};
+  }};
+  const forbidden=()=>{throw Error("unexpected upstream or mutation");};
+  const r=await request("/weatherFreshness?scope=integrated",{DB},{waitUntil:forbidden},{collect:forbidden,official:{collect:forbidden}});
+  assert.equal(r.status,200);assert.equal((await r.json()).warnings.ready,true);assert.equal(reads.length,3);
+});
+test("integrated freshness distinguishes stale warning and old D1 fetch timestamp",async()=>{
+  const DB={prepare:sql=>({bind:key=>({first:async()=>({
+    payload:JSON.stringify(key==="official_warnings_v1"?warningSnapshot(new Date(now-3600000).toISOString()):key.startsWith("kr_")?payload:{...payload,source:{...payload.source,provider:"met-no"}}),
+    fetched_at_ms:now-720000
+  })})})};
+  const r=await request("/weatherFreshness?scope=integrated",{DB});
+  const result=await r.json();
+  assert.equal(r.status,503);assert.equal(result.warnings.ready,false);assert.equal(result.forecasts.domestic.reason,"cache_timestamp_stale");assert.equal(result.forecasts.global.ready,true);
+});

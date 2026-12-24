@@ -2,7 +2,7 @@ import {coordinates, dfsGrid, isSouthKorea, roundedLocationKey} from "../../weat
 import {collectKma, collectMetNorway, collectAirKorea} from "../../weather-api/providers.mjs";
 import {forecastFreshness, requireFreshForecast} from "./forecast-freshness.mjs";
 import {serveKvWeather} from "./kv-backend.mjs";
-import {getOfficialWarnings, officialWarningsConfigured, refreshOfficialWarnings} from "./official-warnings.mjs";
+import {getOfficialWarnings, officialWarningsConfigured, refreshOfficialWarnings, warningCacheFreshness} from "./official-warnings.mjs";
 
 const ttlMs = {KR: 600000, GLOBAL: 1800000};
 // Keep the cron within a conservative external-call budget: at most 6 locations,
@@ -111,17 +111,21 @@ export async function handleRequest(request, env, ctx, dependencies = {}) {
     if (!env.DB) return reply({ok:false,error:"freshness_database_unavailable"},503,origin,env);
     const limited=await rateLimitResponse(request,env,origin);
     if (limited) return limited;
+    const now = Date.now();
     const probes=[["domestic","/weatherApi?lat=37.5665&lon=126.978"],["global","/weatherApi?lat=51.5074&lon=-0.1278"]];
     const results={};
     for (const [name,path] of probes) {
       const entry=parseLocation(new URL(path,url.origin));
       try {
         const row=await env.DB.prepare("SELECT payload,fetched_at_ms FROM weather_cache WHERE id=?").bind(entry.key).first();
-        results[name]=row?.payload?forecastFreshness(JSON.parse(row.payload),entry.country,Date.now(),ttlMs[entry.country]):{ready:false,reason:"cache_missing"};
+        results[name]=row?.payload?forecastFreshness(JSON.parse(row.payload),entry.country,now,ttlMs[entry.country]):{ready:false,reason:"cache_missing"};
+              if (results[name].ready && (!Number.isFinite(row.fetched_at_ms) || now-row.fetched_at_ms>ttlMs[entry.country] || row.fetched_at_ms-now>600000)) results[name]={ready:false,reason:"cache_timestamp_stale"};
       } catch {results[name]={ready:false,reason:"cache_read_failed"};}
     }
-    const ok=Object.values(results).every(r=>r.ready);
-    return reply({ok,forecasts:results,checkedAt:new Date().toISOString()},ok?200:503,origin,env);
+    const integrated = url.searchParams.get("scope") === "integrated";
+    const warnings = integrated ? await warningCacheFreshness(env, now) : null;
+    const ok=Object.values(results).every(r=>r.ready) && (!integrated || warnings.ready);
+    return reply({ok,forecasts:results,...(integrated ? {warnings} : {}),checkedAt:new Date(now).toISOString()},ok?200:503,origin,env);
   }
   if (url.pathname === "/officialWarnings") {
     const limited = await rateLimitResponse(request, env, origin);

@@ -160,3 +160,14 @@ export async function getOfficialWarnings(env, dependencies = {}) {
 export function officialWarningsConfigured(env) {
   return configured(env?.KMA_API_HUB_KEY);
 }
+
+
+// Health only: never invoke the provider, refresh a lease, or write D1.
+export async function warningCacheFreshness(env, now=Date.now()) {
+  try {
+    const snapshot = await readSnapshot(env);
+    if (!snapshot) return {ready:false,reason:"warning_cache_missing_or_invalid"};
+    if (!warningSnapshotFresh(snapshot,now)) return {ready:false,reason:"warning_cache_stale_or_invalid"};
+    return {ready:true,reason:null,generatedAt:snapshot.generatedAt,count:snapshot.kma.warnings.length};
+  } catch { return {ready:false,reason:"warning_cache_read_failed"}; }
+}

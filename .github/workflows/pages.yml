@@ -7,6 +7,7 @@ on:
     - cron: '7,22,37,52 * * * *'
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 concurrency:
@@ -66,14 +67,24 @@ jobs:
           test ! -e .pages-public/.github
           test ! -e .pages-public/firebase.json
       - name: Upload static site
+        id: pages_artifact
         if: github.event_name != 'schedule' || steps.official.outputs.changed == 'true'
         uses: actions/upload-pages-artifact@v4
         with:
           path: '.pages-public'
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Verify Pages artifact identity and visibility
+        if: github.event_name != 'schedule' || steps.official.outputs.changed == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PAGES_ARTIFACT_ID: ${{ steps.pages_artifact.outputs.artifact_id }}
+        run: node scripts/verify-pages-artifact.mjs
       - name: Deploy
         if: github.event_name != 'schedule' || steps.official.outputs.changed == 'true'
         id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Persist deployed last-good snapshot
         if: steps.deployment.outcome == 'success'
         uses: actions/cache/save@v4

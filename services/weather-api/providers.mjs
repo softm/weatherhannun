@@ -12,12 +12,18 @@ export async function fetchJson(url, {headers = {}, attempts = 3, timeoutMs = 12
   let lastError;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    let phase = "headers";
     try {
       const response = await fetchImpl(url, {headers, signal: controller.signal});
-      if (!response.ok) { const error = new Error(`upstream_${response.status}`); error.retryable = response.status >= 500; throw error; }
+      if (!response.ok) { const error = new Error(`upstream_${response.status}`); error.retryable = response.status >= 500 && response.status <= 599; await response.body?.cancel().catch(()=>{}); throw error; }
+      phase = "body";
       return await response.json();
     } catch (error) {
-      lastError = error; if (attempt + 1 >= attempts || error.retryable === false) break; await sleep(300 * (2 ** attempt) + Math.floor(Math.random() * 100));
+      // Never pass a provider URL, key or raw response body into Worker logs.
+      const malformed = error instanceof SyntaxError;
+      lastError = new Error(typeof error.retryable === "boolean" ? error.message : malformed ? "upstream_invalid_json" : controller.signal.aborted ? "upstream_timeout_" + phase : "upstream_network_" + phase);
+      if (attempt + 1 >= attempts || error.retryable === false || malformed) break;
+      await sleep(300 * (2 ** attempt) + Math.floor(Math.random() * 100));
     } finally { clearTimeout(timeout); }
   }
   throw lastError;
