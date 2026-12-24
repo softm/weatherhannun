@@ -1,0 +1,58 @@
+name: Read-only KMA warning framing probe
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/kma-warning-frame-20261224'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect authenticated warning response structure only
+        env:
+          KMA_API_HUB_KEY: ${{ secrets.KMA_API_HUB_KEY }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {parseVerifiedWarningText} from './services/cloudflare-weather/src/official-warnings.mjs';
+          const key=process.env.KMA_API_HUB_KEY;
+          if (!key) {console.log('probe_skipped_no_key');process.exit(1);}
+          const classify=line=>{
+            if (/^#START7777$/.test(line)) return 'start_exact';
+            if (/^#END7777$/.test(line)) return 'end_exact';
+            if (/^#7777END$/.test(line)) return 'end_reverse';
+            if (/^#\s*START\s*7777\s*[,;]?$/.test(line)) return 'start_delimited';
+            if (/^#\s*END\s*7777\s*[,;]?$/.test(line)) return 'end_delimited';
+            if (/^#\s*7777\s*END\s*[,;]?$/.test(line)) return 'end_reverse_delimited';
+            if (line.includes('START7777')) return 'start_marker_embedded';
+            if (line.includes('END7777')||line.includes('7777END')) return 'end_marker_embedded';
+            if (line==='#') return 'comment_separator';
+            if (/^#?\s*REG_UP[\s,]/.test(line)) return 'column_header';
+            if (/error|오류|인증|실패|denied|unauthorized|<html/i.test(line)) return 'error_like';
+            if (line.startsWith('#')) return 'other_comment';
+            return /^\s*\{/.test(line)?'json_like':line.includes(',')?'csv_data':'other_data';
+          };
+          const kst=at=>new Date(at.getTime()+9*3600000).toISOString().replace(/\D/g,'').slice(0,12);
+          let failed=false;
+          for (const [label,tm] of [['historical','202612241239'],['current',kst(new Date())]]) {
+            try {
+              const u=new URL('https://apihub.kma.go.kr/api/typ01/url/wrn_now_data_new.php');
+              for(const [k,v] of Object.entries({fe:'f',tm,disp:'0',help:'0',authKey:key}))u.searchParams.set(k,v);
+              const res=await fetch(u,{redirect:'error',signal:AbortSignal.timeout(15000),headers:{'user-agent':'weatherhannun-official-sync/1.0'}});
+              const reader=res.body?.getReader(),chunks=[];let bytes=0;
+              if(reader)try{while(true){const {value,done}=await reader.read();if(done)break;bytes+=value.length;if(bytes>524288){await reader.cancel();throw Error('oversize');}chunks.push(value);}}finally{reader.releaseLock();}
+              const raw=Buffer.concat(chunks).toString('utf8');const lines=raw.replace(/^\uFEFF/,'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+              const kinds=lines.map(classify),counts={};for(const k of kinds)counts[k]=(counts[k]||0)+1;
+              let parsed='rejected',rowCount=null;
+              if(res.ok)try{rowCount=parseVerifiedWarningText(raw).length;parsed='accepted';}catch(e){parsed=/^invalid_official_warning_response:(provider_error_body|incomplete_frame|malformed_row|unverified_empty)$/.test(e.message)?e.message:'rejected_other';}
+              console.log(JSON.stringify({label,http:res.status,bytes,lines:lines.length,kindCounts:counts,firstKinds:kinds.slice(0,12),lastKinds:kinds.slice(-12),markerPositions:kinds.flatMap((k,i)=>/^(start_|end_)/.test(k)?[{kind:k,index:i}]:[]).slice(0,12),parsed,rowCount}));
+              if(!res.ok||parsed!=='accepted')failed=true;
+            }catch{console.log(JSON.stringify({label,probe:'network_or_size_error'}));failed=true;}
+          }
+          if(failed)process.exitCode=1;
+          NODE
