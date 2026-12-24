@@ -71,3 +71,16 @@ test("integrated check only uses four read-only endpoints and fails closed on ol
   assert.equal(requests.some(u=>/\/weatherApi|\/officialWarnings/.test(u)),false);
   assert.equal(result.pages.ok,true);assert.equal(result.health.ok,true);assert.equal(result.worker.ok,false);assert.equal(result.ok,false);
 });
+
+test("Pages schedule diagnostic reports observed gaps and never dispatches or retries",async()=>{
+  const {scheduleReport}=await import("../scripts/report-pages-schedule.mjs");
+  let calls=0;
+  const args={repository:"softm/weatherhannun",runId:2,token:"fixture",now:Date.parse("2026-12-24T16:48:00Z")};
+  const result=await scheduleReport({...args,fetchImpl:async(url,opts)=>{
+    calls++;assert.equal(opts.method,undefined);assert.match(url.pathname,/pages.yml\/runs$/);assert.equal(url.searchParams.get("event"),"schedule");
+    return new Response(JSON.stringify({workflow_runs:[{id:2,event:"schedule",created_at:"2026-12-24T16:46:49Z"},{id:1,event:"schedule",created_at:"2026-12-24T09:28:37Z"}]}));
+  }});
+  assert.equal(result.gapMinutes,438);assert.equal(result.gapExceeded,true);assert.equal(calls,1);
+  const unavailable=await scheduleReport({...args,fetchImpl:async()=>{calls++;return new Response("",{status:429});}});
+  assert.equal(unavailable.status,"unavailable");assert.equal(calls,2);
+});

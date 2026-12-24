@@ -6,9 +6,31 @@ import {getOfficialWarnings, officialWarningsConfigured, refreshOfficialWarnings
 
 const ttlMs = {KR: 600000, GLOBAL: 1800000};
 // Keep the cron within a conservative external-call budget: at most 6 locations,
- // each with up to 3 KMA and 2 AirKorea calls, plus the warning refresh.
+// each with up to 3 KMA and 2 AirKorea calls, plus the warning refresh.
 const scheduledRefreshLimit = 6;
 const scheduledRefreshConcurrency = 3;
+const activeWindowMs = 7200000;
+// Keep the exact existing representative health keys; never register new locations
+// just to satisfy health. Existing probe caches share the same six-slot budget.
+const forecastProbes = [["domestic","/weatherApi?lat=37.5665&lon=126.978"],["global","/weatherApi?lat=51.5074&lon=-0.1278"]];
+const probeKeys = forecastProbes.map(([,path])=>parseLocation(new URL(path,"https://weather.softm.net")).key);
+// The priority condition is intentionally based on cache age, not last attempt.
+// last_synced_at_ms still rotates failures and provides a per-location lease.
+export const scheduledSelectionSql = `WITH candidates AS (
+  SELECT l.id,l.lat,l.lon,l.name,l.station_name,l.country,l.last_active_at_ms,l.last_synced_at_ms,
+    CASE WHEN c.id IS NOT NULL AND (
+      (l.id=? AND c.fetched_at_ms<=?) OR (l.id=? AND c.fetched_at_ms<=?)
+    ) THEN 1 ELSE 0 END AS probe_due
+  FROM weather_locations l LEFT JOIN weather_cache c ON c.id=l.id
+  WHERE (l.country='GLOBAL' OR (l.country='KR' AND ?=1)) AND l.last_synced_at_ms < ?
+)
+SELECT id,lat,lon,name,station_name,country,probe_due FROM candidates
+WHERE last_active_at_ms>=? OR probe_due=1
+ORDER BY probe_due DESC,last_synced_at_ms ASC,id ASC LIMIT ?`;
+export function scheduledSelectionParams(now,kmaConfigured) {
+  return [probeKeys[0],now-ttlMs.KR,probeKeys[1],now-ttlMs.GLOBAL,kmaConfigured?1:0,
+    now-120000,now-activeWindowMs,scheduledRefreshLimit];
+}
 const allowed = (origin, env) => !origin || ["https://weather.softm.net", "https://softm.github.io", "http://localhost:8080", "http://127.0.0.1:8080", ...String(env.ALLOWED_ORIGINS || "").split(",").map(x => x.trim())].includes(origin);
 function reply(value, status, origin, env, cacheControl = "no-store") {
   const headers = {"Content-Type": "application/json; charset=utf-8", "Cache-Control": cacheControl, "Vary": "Origin", "X-Content-Type-Options": "nosniff"};
@@ -112,7 +134,7 @@ export async function handleRequest(request, env, ctx, dependencies = {}) {
     const limited=await rateLimitResponse(request,env,origin);
     if (limited) return limited;
     const now = Date.now();
-    const probes=[["domestic","/weatherApi?lat=37.5665&lon=126.978"],["global","/weatherApi?lat=51.5074&lon=-0.1278"]];
+    const probes=forecastProbes;
     const results={};
     for (const [name,path] of probes) {
       const entry=parseLocation(new URL(path,url.origin));
@@ -192,14 +214,17 @@ export async function handleRequest(request, env, ctx, dependencies = {}) {
 }
 export async function handleScheduled(_controller, env, _ctx, dependencies = {}) {
   if (!env.DB) return;
+  const startedAt=Date.now();
   if (officialWarningsConfigured(env)) {
     try { await refreshOfficialWarnings(env, dependencies.official || {}); }
     catch (error) { console.warn("official_warning_sync_failed", String(error?.message || error)); }
   }
-  const rows = await env.DB.prepare("SELECT id,lat,lon,name,station_name,country FROM weather_locations WHERE last_active_at_ms >= ? AND (country = 'GLOBAL' OR ? = 1) ORDER BY last_synced_at_ms ASC LIMIT ?")
-    .bind(Date.now() - 7200000, env.KMA_API_KEY && env.KMA_API_KEY !== "UNCONFIGURED" ? 1 : 0,
-      scheduledRefreshLimit).all();
-  const active = rows.results || [];
+  const now=Date.now();
+  const rows = await env.DB.prepare(scheduledSelectionSql)
+    .bind(...scheduledSelectionParams(now,env.KMA_API_KEY && env.KMA_API_KEY !== "UNCONFIGURED")).all();
+  const active = (rows.results || []).slice(0,scheduledRefreshLimit);
+  const summary={selected:active.length,probeDue:active.filter(r=>r.probe_due===1).length,
+    KR:{attempted:0,completed:0,failed:0,leaseSkipped:0},GLOBAL:{attempted:0,completed:0,failed:0,leaseSkipped:0}};
   let cursor = 0;
   await Promise.all(Array.from({length: Math.min(scheduledRefreshConcurrency, active.length)}, async () => {
     while (true) {
@@ -209,12 +234,15 @@ export async function handleScheduled(_controller, env, _ctx, dependencies = {})
         location: {lat: row.lat, lon: row.lon, name: row.name, stationName: row.station_name}};
       try {
         const lease = await env.DB.prepare("UPDATE weather_locations SET last_synced_at_ms=? WHERE id=? AND last_synced_at_ms < ?").bind(Date.now(),entry.key,Date.now()-120000).run();
-        if (Number(lease?.meta?.changes||0)!==1) continue;
+        if (Number(lease?.meta?.changes||0)!==1) {summary[row.country].leaseSkipped++;continue;}
+        summary[row.country].attempted++;
         const payload = await (dependencies.collect || ((entry,env)=>collect(entry,env,true)))(entry, env);
         await save(env, entry, payload, Date.now());
-      } catch (e) {console.warn("weather_sync_failed", entry.key, String(e?.message || e));}
+        summary[row.country].completed++;
+      } catch (e) {summary[row.country].failed++;console.warn("weather_sync_failed", entry.key, String(e?.message || e));}
     }
   }));
+  console.info("weather_cron_summary",JSON.stringify({...summary,triggerDelayMs:Number.isFinite(_controller?.scheduledTime)?Math.max(0,startedAt-_controller.scheduledTime):null}));
 }
 export default {
   fetch: (request, env, ctx) => handleRequest(request, env, ctx),
