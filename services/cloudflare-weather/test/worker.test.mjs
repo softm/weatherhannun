@@ -208,7 +208,7 @@ test("Cron refreshes up to six active locations with concurrency capped at three
   const db = {
     prepare(sql) {
       return {bind(...params) {
-        if (sql === scheduledSelectionSql) {
+        if (sql === scheduledSelectionSql()) {
           selectParams = params;
           return {all: async () => ({results: rows})};
         }
@@ -372,7 +372,7 @@ test("Cron prioritizes only existing due probe caches, retains active window and
   add.run("kr_60_127","KR",t-3*3600000,t-20*60000);
   add.run("global_51p51_m0p13","GLOBAL",t-5*3600000,t-40*60000);
   cache.run("kr_60_127",t-20*60000);cache.run("global_51p51_m0p13",t-40*60000);
-  const select=(configured=true)=>db.prepare(scheduledSelectionSql).all(...scheduledSelectionParams(t,configured));
+  const select=(configured=true)=>db.prepare(scheduledSelectionSql()).all(...scheduledSelectionParams(t,configured));
   let rows=select();
   assert.equal(rows.length,6);assert.deepEqual(new Set(rows.slice(0,2).map(r=>r.id)),new Set(["kr_60_127","global_51p51_m0p13"]));
   assert.equal(rows.filter(r=>r.id.startsWith("active_")).length,4);

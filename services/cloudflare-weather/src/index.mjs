@@ -16,7 +16,7 @@ const forecastProbes = [["domestic","/weatherApi?lat=37.5665&lon=126.978"],["glo
 const probeKeys = forecastProbes.map(([,path])=>parseLocation(new URL(path,"https://weather.softm.net")).key);
 // The priority condition is intentionally based on cache age, not last attempt.
 // last_synced_at_ms still rotates failures and provides a per-location lease.
-export const scheduledSelectionSql = `WITH candidates AS (
+export function scheduledSelectionSql() {return `WITH candidates AS (
   SELECT l.id,l.lat,l.lon,l.name,l.station_name,l.country,l.last_active_at_ms,l.last_synced_at_ms,
     CASE WHEN c.id IS NOT NULL AND (
       (l.id=? AND c.fetched_at_ms<=?) OR (l.id=? AND c.fetched_at_ms<=?)
@@ -26,7 +26,7 @@ export const scheduledSelectionSql = `WITH candidates AS (
 )
 SELECT id,lat,lon,name,station_name,country,probe_due FROM candidates
 WHERE last_active_at_ms>=? OR probe_due=1
-ORDER BY probe_due DESC,last_synced_at_ms ASC,id ASC LIMIT ?`;
+ORDER BY probe_due DESC,last_synced_at_ms ASC,id ASC LIMIT ?`;}
 export function scheduledSelectionParams(now,kmaConfigured) {
   return [probeKeys[0],now-ttlMs.KR,probeKeys[1],now-ttlMs.GLOBAL,kmaConfigured?1:0,
     now-120000,now-activeWindowMs,scheduledRefreshLimit];
@@ -220,7 +220,7 @@ export async function handleScheduled(_controller, env, _ctx, dependencies = {})
     catch (error) { console.warn("official_warning_sync_failed", String(error?.message || error)); }
   }
   const now=Date.now();
-  const rows = await env.DB.prepare(scheduledSelectionSql)
+  const rows = await env.DB.prepare(scheduledSelectionSql())
     .bind(...scheduledSelectionParams(now,env.KMA_API_KEY && env.KMA_API_KEY !== "UNCONFIGURED")).all();
   const active = (rows.results || []).slice(0,scheduledRefreshLimit);
   const summary={selected:active.length,probeDue:active.filter(r=>r.probe_due===1).length,
