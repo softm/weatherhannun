@@ -42,7 +42,7 @@ jobs:
             const knownValues={WRN:/^(?:[A-Z]|강풍|호우|한파|건조|폭풍해일|지진해일|풍랑|태풍|대설|황사|폭염|안개)$/,LVL:/^(?:[0-9]|예비특보|주의보|경보)$/,CMD:/^(?:[0-9]|발표|대치|해제|대치해제|연장|변경|변경해제)$/};
             if(Array.isArray(shape))for(const row of shape)for(const k of keys){
               const v=row?.[k];let kind=!Object.hasOwn(row||{},k)?'missing':v===null?'null':typeof v;
-              if(typeof v==='string'){const q=v.trim();kind=q===''?'empty':knownValues[k]?(knownValues[k].test(q)?'known:'+q:'other_string'):'nonempty_string';}
+              if(typeof v==='string'){const q=v.trim();kind=q===''?'empty':knownValues[k]?(knownValues[k].test(q)?'known:'+q:(k==='LVL'&&/^[가-힣][가-힣 ()·/0-9-]{0,19}$/.test(q)?'public_level_label:'+q:'other_string')):'nonempty_string';}
               counts[k+':'+kind]=(counts[k+':'+kind]||0)+1;
             }
             console.log(JSON.stringify({fieldCounts:counts}));
