@@ -13,27 +13,63 @@ function isoKst(value) {
   return `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}T${digits.slice(8, 10)}:${digits.slice(10, 12) || "00"}:00+09:00`;
 }
 
+// API Hub disp=0 is CSV; legacy responses can also be whitespace-delimited.
+// Preserve names containing spaces/commas and reject malformed quoting.
+function warningFields(line) {
+  if (!line.includes(",")) return line.trim().split(/\s+/);
+  const fields = [];
+  const pattern = /\s*(?:"((?:[^"]|"")*)"|([^",]*))\s*(,|$)/gy;
+  let offset = 0;
+  while (offset < line.length) {
+    pattern.lastIndex = offset;
+    const match = pattern.exec(line);
+    if (!match || pattern.lastIndex === offset) return null;
+    fields.push((match[1] !== undefined ? match[1].replace(/""/g, '"') : match[2]).trim());
+    offset = pattern.lastIndex;
+    if (!match[3]) break;
+    if (offset === line.length) fields.push("");
+  }
+  // A terminal CSV separator is allowed only after all nine columns.
+  if (fields.length === 10 && fields[9] === "") fields.pop();
+  return fields;
+}
+function warningTime(value) {
+  if (!/^\d{12}$/.test(value)) return null;
+  const iso = isoKst(value);
+  const date = new Date(iso);
+  return Number.isFinite(date.getTime()) && compactKst(date) === value ? iso : null;
+}
+function warningRow(line) {
+  const part = warningFields(line);
+  if (!part || part.length !== 9 || part.slice(0,4).some(v=>!v)) return null;
+  if (!/^[WRCDONVTSYHF]$/.test(part[6]) || !/^[123]$/.test(part[7]) || !/^[1-7]$/.test(part[8])) return null;
+  const announcedAt = warningTime(part[4]), effectiveAt = warningTime(part[5]);
+  if (!announcedAt || !effectiveAt) return null;
+  return {
+    upperRegionCode: part[0], upperRegionName: part[1], regionCode: part[2], regionName: part[3],
+    announcedAt, effectiveAt, warningCode: part[6], level: part[7], command: part[8]
+  };
+}
+const contentLines = raw => raw.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+const isHeader = line => /^REG_UP[\s,]+REG_UP_KO[\s,]+REG_ID[\s,]+REG_KO[\s,]+TM_FC[\s,]+TM_EF[\s,]+WRN[\s,]+LVL[\s,]+CMD$/.test(line);
 export function parseOfficialWarningText(text) {
-  return String(text || "").split(/\r?\n/).filter(line => line.trim() && !line.trim().startsWith("#")).map(line => {
-    const part = line.trim().split(/\s+/);
-    if (part.length < 9) return null;
-    if (!/^[WRCDONVTSYHF]$/.test(part[6]) || !/^[123]$/.test(part[7]) || !/^[1-7]$/.test(part[8])) return null;
-    return {
-      upperRegionCode: part[0], upperRegionName: part[1], regionCode: part[2], regionName: part[3],
-      announcedAt: isoKst(part[4]), effectiveAt: isoKst(part[5]), warningCode: part[6], level: part[7], command: part[8]
-    };
-  }).filter(Boolean);
+  return contentLines(String(text || "")).filter(line=>!line.startsWith("#") && !isHeader(line)).map(warningRow).filter(Boolean);
 }
 
 // A 200 HTML/error body or a malformed row must never become "no warnings".
+// A framed response must be complete, even if its first rows are valid.
 export function parseVerifiedWarningText(text) {
-  const raw=String(text||"");
-  const lines=raw.split(/\r?\n/).filter(line=>line.trim() && !line.trim().startsWith("#"));
-  const parsed=parseOfficialWarningText(raw);
-  if (lines.length && parsed.length===lines.length && parsed.every(row=>Number.isFinite(Date.parse(row.announcedAt))&&Number.isFinite(Date.parse(row.effectiveAt)))) return parsed;
-  // KMA text API empty result must have its explicit framing, not an empty/error body.
-  if (!lines.length && /^#START7777\s*$/m.test(raw) && /^#END7777\s*$/m.test(raw) && !/error|오류|인증|실패|denied/i.test(raw)) return [];
-  throw new Error("invalid_official_warning_response");
+  const lines = contentLines(String(text || "").replace(/^\uFEFF/,""));
+  const invalid = reason => { throw new Error("invalid_official_warning_response:"+reason); };
+  if (lines.some(line=>/<(?:!doctype|html|body)|error|오류|인증|실패|denied/i.test(line))) invalid("provider_error_body");
+  const start = lines.indexOf("#START7777"), end = lines.indexOf("#END7777");
+  const framed = start !== -1 || end !== -1;
+  if (framed && (start !== 0 || end !== lines.length-1 || end <= start || lines.lastIndexOf("#START7777") !== start || lines.lastIndexOf("#END7777") !== end)) invalid("incomplete_frame");
+  const rows = lines.filter(line=>!line.startsWith("#") && !isHeader(line));
+  const parsed = rows.map(warningRow);
+  if (rows.length && parsed.every(Boolean)) return parsed;
+  if (!rows.length && framed) return [];
+  return invalid(rows.length ? "malformed_row" : "unverified_empty");
 }
 
 export async function collectOfficialWarnings(apiKey, dependencies = {}, at = new Date()) {
