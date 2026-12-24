@@ -264,3 +264,52 @@ test('fresh provider forecast is still shown and keeps real fetch timestamp',asy
  const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('weatherhannun_last')));
  expect(saved.at).toBe(new Date(forecast.current.time+'+09:00').toISOString());
 });
+
+test('desktop quick nav: seven direct views, sticky header, shared selection and mobile boundary',async({page},info)=>{
+  await page.setViewportSize({width:1280,height:900});
+  await start(page);
+  const nav=page.locator('.desktop-quick-nav'), header=page.locator('.topbar');
+  const keys=['today','briefing','hourly','weekly','activity','map','compare'];
+  await expect(nav).toBeVisible();
+  await expect(nav.locator('button')).toHaveCount(7);
+  await expect(page.locator('.mobile-nav')).toBeHidden();
+  for(const key of keys){
+    await nav.locator('[data-view="'+key+'"]').click();
+    await expect(page.locator('#view-'+key)).toHaveClass(/active/);
+    await expect(nav.locator('[data-view="'+key+'"]')).toHaveAttribute('aria-current','page');
+    await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
+    await expect(page.locator('.header-menu-nav [data-view="'+key+'"]')).toHaveAttribute('aria-current','page');
+    await expect(page.locator('#headerMenuDrawer')).toHaveAttribute('aria-hidden','true');
+  }
+  await nav.locator('[data-view="today"]').click();
+  await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+  await expect.poll(()=>page.evaluate(()=>window.scrollY)).toBeGreaterThan(0);
+  expect(Math.abs((await header.boundingBox()).y)).toBeLessThanOrEqual(1);
+  const n=await nav.boundingBox();expect(n.y).toBeGreaterThanOrEqual(0);
+  await page.screenshot({path:info.outputPath('pc-sticky-navigation.png')});
+  await nav.locator('[data-view="hourly"]').focus();
+  await nav.locator('[data-view="hourly"]').press('Enter');
+  await expect(page.locator('#view-hourly')).toHaveClass(/active/);
+  for(const width of [768,711]){
+    await page.setViewportSize({width,height:900});
+    await expect(nav).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+    for(const b of await nav.locator('button').all()){
+      const box=await b.boundingBox();expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x).toBeGreaterThanOrEqual(0);expect(box.x+box.width).toBeLessThanOrEqual(width+1);
+    }
+  }
+  await page.setViewportSize({width:710,height:844});
+  await expect(nav).toBeHidden();
+  await expect(page.locator('.mobile-nav')).toBeVisible();
+  await expect(page.locator('.mobile-nav [data-view="hourly"]')).toHaveAttribute('aria-current','page');
+  await page.locator('.mobile-nav [data-view="weekly"]').click();
+  await page.setViewportSize({width:1280,height:900});
+  await expect(nav.locator('[data-view="weekly"]')).toHaveAttribute('aria-current','page');
+  await page.evaluate(()=>document.documentElement.dataset.weatherTheme='dark');
+  await expect(nav).toBeVisible();
+  await page.screenshot({path:info.outputPath('pc-dark-navigation.png')});
+  await page.evaluate(()=>document.documentElement.dataset.nativeInsets='true');
+  await expect(nav).toBeHidden();
+  await expect(page.locator('#headerMenuButton')).toBeVisible();
+});
