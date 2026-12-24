@@ -1,11 +1,11 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { readSnapshot, restoreSnapshot, persistSnapshot, validObservations } from "./official-snapshot-state.mjs";
+import { parseVerifiedWarningText } from "../services/cloudflare-weather/src/official-warnings.mjs";
 import { deflateSync } from "node:zlib";
 
 const KMA_KEY = process.env.KMA_API_HUB_KEY || "";
 const DATA_KEY = process.env.DATA_GO_KR_SERVICE_KEY || "";
-const outputDir = new URL("../data/official/", import.meta.url);
-const latestFile = new URL("latest.json", outputDir);
-const radarFile = new URL("radar-hsr.png", outputDir);
+const outputDir = fileURLToPath(new URL("../data/official/", import.meta.url));
 const provinces = ["서울","부산","대구","인천","광주","대전","울산","경기","강원","충북","충남","전북","전남","경북","경남","제주","세종"];
 
 function pad(value) { return String(value).padStart(2, "0"); }
@@ -26,12 +26,29 @@ function number(value) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > -900 ? parsed : null;
 }
-async function fetchOk(url) {
-  const response = await fetch(url, { headers: { "user-agent": "weatherhannun-official-sync/1.0" } });
-  if (!response.ok) throw new Error(`${response.status} ${new URL(url).pathname}`);
-  return response;
+// Two bounded attempts for transient network/5xx failures only, never 429 or auth errors.
+export async function fetchOk(url, {fetchImpl=fetch, pause=ms=>new Promise(r=>setTimeout(r,ms)), timeoutMs=15000}={}) {
+  const path = new URL(url).pathname;
+  for (let attempt=0; attempt<2; attempt++) {
+    const signal = AbortSignal.timeout(timeoutMs);
+    try {
+      const response = await fetchImpl(url,{headers:{"user-agent":"weatherhannun-official-sync/1.0"},signal});
+      if (!response.ok) {
+        const error = new Error(response.status+" "+path);
+        error.retryable = response.status >= 500;
+        throw error;
+      }
+      // Consume the body under the same timeout, including stalled partial responses.
+      const body = await response.arrayBuffer();
+      return new Response(body,{status:response.status,headers:response.headers});
+    } catch (error) {
+      if (attempt===1 || error.retryable===false) throw new Error(error.retryable!==undefined ? error.message : "network_timeout "+path);
+      await pause(500);
+    }
+  }
 }
 function kmaUrl(path, params) {
+  if (!KMA_KEY) throw new Error("kma_key_missing");
   const url = new URL(path, "https://apihub.kma.go.kr");
   Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
   url.searchParams.set("authKey", KMA_KEY);
@@ -57,15 +74,13 @@ async function observations(at) {
     fetchOk(kmaUrl("/api/typ01/url/kma_sfctm5.php", { ...base, obs: "TA" })).then(r => r.text()),
     fetchOk(kmaUrl("/api/typ01/url/kma_sfctm5.php", { ...base, obs: "RN" })).then(r => r.text())
   ]);
-  return mergeElements(parseElement(ta, "temperature"), parseElement(rn, "precipitation"));
+  const rows = mergeElements(parseElement(ta, "temperature"), parseElement(rn, "precipitation"));
+  if (!rows.length || rows.some(r => Date.parse(r.observedAt)!==at.getTime() || !Number.isFinite(r.temperature))) throw new Error("observation_time_or_value_invalid");
+  return rows;
 }
 async function warnings(at) {
   const text = await fetchOk(kmaUrl("/api/typ01/url/wrn_now_data_new.php", { fe: "f", tm: compact(at), disp: "0", help: "0" })).then(r => r.text());
-  return text.split(/\r?\n/).filter(line => line.trim() && !line.trim().startsWith("#")).map(line => {
-    const part = line.trim().split(/\s+/);
-    if (part.length < 9) return null;
-    return { upperRegionCode: part[0], upperRegionName: part[1], regionCode: part[2], regionName: part[3], announcedAt: isoKst(part[4]), effectiveAt: isoKst(part[5]), warningCode: part[6], level: part[7], command: part[8] };
-  }).filter(Boolean);
+  return parseVerifiedWarningText(text);
 }
 function crc32(buffer) {
   let value = 0xffffffff;
@@ -127,14 +142,15 @@ async function radar(at) {
   const url = kmaUrl("/api/typ01/cgi-bin/url/nph-rdr_cmp1_api", { tm: compact(rounded), cmp: "HSR", qcd: "MSK", obs: "ECHO", map: "HB", disp: "B" });
   const response = await fetchOk(url);
   const binary = Buffer.from(await response.arrayBuffer());
-  await writeFile(radarFile, radarPng(binary));
-  return {
+  const image = radarPng(binary);
+  return { image, meta: {
     status: "ready", kind: "observation", observedAt, imagePath: "./data/official/radar-hsr.png",
     legendIncluded: true, legendKind: "weatherhannun-dbz", product: "기상청 HSR 합성 레이더 반사도",
     legend: [{ minDbz: 0, color: "#63b5ff" }, { minDbz: 10, color: "#327fe0" }, { minDbz: 20, color: "#41be67" }, { minDbz: 30, color: "#f5d345" }, { minDbz: 40, color: "#f48b2e" }, { minDbz: 50, color: "#e04141" }, { minDbz: 60, color: "#9746bd" }]
-  };
+  }};
 }
 function dataUrl(path, params) {
+  if (!DATA_KEY) throw new Error("airkorea_key_missing");
   const url = new URL(path, "https://apis.data.go.kr");
   Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
   url.searchParams.set("serviceKey", DATA_KEY);
@@ -143,14 +159,19 @@ function dataUrl(path, params) {
 }
 function items(json) {
   const header = json && json.response && json.response.header;
-  if (!header || String(header.resultCode) !== "00") throw new Error(`AirKorea ${header && header.resultMsg || "invalid response"}`);
+  if (!header || String(header.resultCode) !== "00") throw new Error("airkorea_invalid_result_"+String(header?.resultCode||"unknown").replace(/[^a-z0-9]/gi,"").slice(0,12));
   const value = json.response.body && json.response.body.items;
   return Array.isArray(value) ? value : [];
 }
 async function airKorea() {
   const stationJson = await fetchOk(dataUrl("/B552584/MsrstnInfoInqireSvc/getMsrstnList", { numOfRows: "9999", pageNo: "1", addr: "" })).then(r => r.json());
   const stationMap = new Map(items(stationJson).map(row => [row.stationName, { lat: number(row.dmY), lon: number(row.dmX), address: row.addr || "" }]));
-  const batches = await Promise.all(provinces.map(sidoName => fetchOk(dataUrl("/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty", { numOfRows: "1000", pageNo: "1", sidoName, ver: "1.3" })).then(r => r.json()).then(items)));
+  const batches = [];
+  for (let i=0;i<provinces.length;i+=3) {
+    const group = await Promise.all(provinces.slice(i,i+3).map(sidoName => fetchOk(dataUrl("/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty", { numOfRows: "1000", pageNo: "1", sidoName, ver: "1.3" })).then(r => r.json()).then(items)));
+    if (group.some(rows=>!rows.length)) throw new Error("airkorea_incomplete_province");
+    batches.push(...group);
+  }
   return batches.flat().map(row => {
     const station = stationMap.get(row.stationName);
     if (!station || station.lat === null || station.lon === null) return null;
@@ -158,37 +179,78 @@ async function airKorea() {
     return { stationId: row.stationName, stationName: row.stationName, measuredAt, lat: station.lat, lon: station.lon, address: station.address, pm10: number(row.pm10Value), pm25: number(row.pm25Value), grade: row.khaiGrade || null };
   }).filter(row => row && row.measuredAt);
 }
-function equivalentObservationPairs(current, previous) {
-  const previousByStation = new Map(previous.map(row => [row.stationId, row]));
-  return current.filter(row => {
-    const before = previousByStation.get(row.stationId);
-    if (!before) return false;
-    const currentTime = Date.parse(row.observedAt), previousTime = Date.parse(before.observedAt);
-    return Number.isFinite(currentTime) && Number.isFinite(previousTime) && currentTime - previousTime === 24 * 60 * 60 * 1000;
-  }).length;
-}
-
-async function main() {
-  if (!KMA_KEY || !DATA_KEY) throw new Error("KMA_API_HUB_KEY and DATA_GO_KR_SERVICE_KEY are required");
-  await mkdir(outputDir, { recursive: true });
-  const now = new Date();
-  const currentAt = new Date(Math.floor((now.getTime() - 60 * 60 * 1000) / 3600000) * 3600000);
-  const previousAt = new Date(currentAt.getTime() - 24 * 60 * 60 * 1000);
-  const [current, previous, warningRows, radarInfo, measurements] = await Promise.all([observations(currentAt), observations(previousAt), warnings(now), radar(now), airKorea()]);
-  if (!current.length || !previous.length || !measurements.length) throw new Error("Official snapshot is incomplete; previous file was not replaced");
-  const pairCount = equivalentObservationPairs(current, previous);
-  if (!pairCount) throw new Error("KMA current/previous observations are not 24-hour equivalent pairs");
-  const feed = {
-    schemaVersion: 1, status: "ready", generatedAt: now.toISOString(),
-    rights: [
-      { provider: "기상청 API허브", sourceUrl: "https://apihub.kma.go.kr/", licenseUrl: "https://apihub.kma.go.kr/policy.do", license: "공공누리 유형별 출처표시 조건", approval: "GitHub Actions 인증키로 활용 승인 확인", verified: true },
-      { provider: "한국환경공단 에어코리아", sourceUrl: "https://www.data.go.kr/data/15073861/openapi.do", licenseUrl: "https://www.data.go.kr/data/15073861/openapi.do", license: "공공저작물 출처표시·변경금지(제3유형), 제3자 권리 포함", approval: "공공데이터포털 운영계정 승인 상태 확인 필요", verified: true }
-    ],
-    kma: { observations: { current, previous }, warnings: warningRows, radar: radarInfo },
-    airKorea: { measurements }
+const rights = [
+  { provider: "기상청 API허브", sourceUrl: "https://apihub.kma.go.kr/", licenseUrl: "https://apihub.kma.go.kr/policy.do", license: "공공누리 유형별 출처표시 조건", approval: "GitHub Actions 인증키로 활용 승인 확인", verified: true },
+  { provider: "한국환경공단 에어코리아", sourceUrl: "https://www.data.go.kr/data/15073861/openapi.do", licenseUrl: "https://www.data.go.kr/data/15073861/openapi.do", license: "공공저작물 출처표시·변경금지(제3유형), 제3자 권리 포함", approval: "공공데이터포털 운영계정 승인 상태 확인 필요", verified: true }
+];
+export async function refreshSnapshot({directory=outputDir, now=new Date(), baseline=null, collectors}={}) {
+  const before = baseline || await readSnapshot(directory);
+  const currentAt = new Date(Math.floor((now.getTime()-3600000)/3600000)*3600000);
+  const previousAt = new Date(currentAt.getTime()-86400000);
+  const jobs = collectors || {
+    observations: async () => {
+      const [current,previous] = await Promise.all([observations(currentAt),observations(previousAt)]);
+      return {current,previous};
+    },
+    warnings: () => warnings(now), radar: () => radar(now), airKorea
   };
-  await writeFile(latestFile, `${JSON.stringify(feed, null, 2)}\n`, "utf8");
-  console.log(`official snapshot: ${current.length} current, ${previous.length} previous, ${pairCount} daily pairs, ${measurements.length} air stations`);
+  const names = ["observations","warnings","radar","airKorea"];
+  const results = await Promise.allSettled(names.map(name=>Promise.resolve().then(()=>jobs[name]())));
+  const feed = before ? structuredClone(before.feed) : {schemaVersion:1,status:"ready",rights,kma:{},airKorea:{}};
+  // Missing/failed warning MUST NOT inherit a new overall timestamp.
+  feed.warningGeneratedAt = before?.feed.warningGeneratedAt || before?.feed.generatedAt || null;
+  let image=before?.radar, changed=0;
+  feed.sections = {...feed.sections};
+  for (let i=0;i<names.length;i++) {
+    const name=names[i], result=results[i], v=result.value;
+    let accepted=false;
+    if (result.status==="fulfilled") {
+      if (name==="observations" && validObservations(v)) {
+        const newest = rows => Math.max(...rows.map(r=>Date.parse(r.observedAt)));
+        if (!before || (newest(v.current)>=newest(before.feed.kma.observations.current) && v.current.length>=0.8*before.feed.kma.observations.current.length && v.previous.length>=0.8*before.feed.kma.observations.previous.length)) {feed.kma.observations=v;accepted=true;}
+      }
+      if (name==="warnings" && Array.isArray(v) && (!feed.warningGeneratedAt || Date.parse(feed.warningGeneratedAt)<=now.getTime())) {
+        feed.kma.warnings=v;feed.warningGeneratedAt=now.toISOString();accepted=true;
+      }
+      if (name==="radar" && Buffer.isBuffer(v?.image) && v.meta?.status==="ready" && Number.isFinite(Date.parse(v.meta.observedAt)) && (!before || Date.parse(v.meta.observedAt)>=Date.parse(before.feed.kma.radar.observedAt))) {feed.kma.radar=v.meta;image=v.image;accepted=true;}
+      if (name==="airKorea" && Array.isArray(v) && v.length && v.every(r=>Number.isFinite(Date.parse(r.measuredAt)))) {
+        const time=rows=>Math.max(...rows.map(r=>Date.parse(r.measuredAt)));
+        if (!before || (time(v)>=time(before.feed.airKorea.measurements) && v.length>=0.8*before.feed.airKorea.measurements.length)) {feed.airKorea.measurements=v;accepted=true;}
+      }
+    }
+    if (accepted) {changed++;feed.sections[name]={state:"ready",updatedAt:now.toISOString()};}
+    else {
+      const reason = result.status==="rejected" ? String(result.reason?.message||"provider_error").replace(/https?:\/\/\S+/g,"[redacted]").slice(0,120) : "invalid_or_older_data";
+      feed.sections[name]={...feed.sections[name],state:"retained",lastFailureAt:now.toISOString(),reason};
+      console.warn("official_section_retained",name,reason);
+    }
+  }
+  if (!changed && before) return {changed:0,degraded:true,feed:before.feed};
+  feed.generatedAt=now.toISOString();
+  await persistSnapshot(directory,feed,image);
+  console.log("official snapshot sections refreshed:",changed,"of",names.length);
+  return {changed,degraded:changed<names.length,feed};
 }
-
-main().catch(error => { console.error(error.message); process.exitCode = 1; });
+async function main() {
+  if (process.argv.includes("--restore")) {
+    const restored=await restoreSnapshot(outputDir);
+    console.log("last-good baseline:", restored ? restored.feed.generatedAt : "none");
+    return;
+  }
+  if (!KMA_KEY && !DATA_KEY) {
+    // Keep existing valid baseline rather than overwrite operational data with placeholders.
+    if (!await readSnapshot(outputDir)) throw new Error("no verified last-good snapshot and required secrets missing");
+    console.log("official snapshot unchanged: missing provider secrets");
+    if (process.env.GITHUB_OUTPUT) {
+      const {appendFile}=await import("node:fs/promises");
+      await appendFile(process.env.GITHUB_OUTPUT,"changed=false\ndegraded=true\n");
+    }
+    return;
+  }
+  const result=await refreshSnapshot();
+  if (process.env.GITHUB_OUTPUT) {
+    const {appendFile}=await import("node:fs/promises");
+    await appendFile(process.env.GITHUB_OUTPUT,"changed="+(result.changed>0)+"\ndegraded="+result.degraded+"\n");
+  }
+}
+if (process.argv[1] && fileURLToPath(import.meta.url)===process.argv[1]) main().catch(error=>{console.error(error.message);process.exitCode=1;});

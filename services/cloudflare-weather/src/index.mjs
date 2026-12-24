@@ -1,12 +1,15 @@
-import {coordinates, dfsGrid, isSouthKorea, roundedLocationKey, validateContract} from "../../weather-api/core.mjs";
+import {coordinates, dfsGrid, isSouthKorea, roundedLocationKey} from "../../weather-api/core.mjs";
 import {collectKma, collectMetNorway, collectAirKorea} from "../../weather-api/providers.mjs";
+import {forecastFreshness, requireFreshForecast} from "./forecast-freshness.mjs";
 import {serveKvWeather} from "./kv-backend.mjs";
 import {getOfficialWarnings, officialWarningsConfigured, refreshOfficialWarnings} from "./official-warnings.mjs";
 
 const ttlMs = {KR: 600000, GLOBAL: 1800000};
-const scheduledRefreshLimit = 18;
+// Keep the cron within a conservative external-call budget: at most 6 locations,
+ // each with up to 3 KMA and 2 AirKorea calls, plus the warning refresh.
+const scheduledRefreshLimit = 6;
 const scheduledRefreshConcurrency = 3;
-const allowed = (origin, env) => !origin || ["https://softm.github.io", "http://localhost:8080", "http://127.0.0.1:8080", ...String(env.ALLOWED_ORIGINS || "").split(",").map(x => x.trim())].includes(origin);
+const allowed = (origin, env) => !origin || ["https://weather.softm.net", "https://softm.github.io", "http://localhost:8080", "http://127.0.0.1:8080", ...String(env.ALLOWED_ORIGINS || "").split(",").map(x => x.trim())].includes(origin);
 function reply(value, status, origin, env, cacheControl = "no-store") {
   const headers = {"Content-Type": "application/json; charset=utf-8", "Cache-Control": cacheControl, "Vary": "Origin", "X-Content-Type-Options": "nosniff"};
   if (origin && allowed(origin, env)) headers["Access-Control-Allow-Origin"] = origin;
@@ -32,17 +35,18 @@ export function parseLocation(url) {
   return {location, country: kr ? "KR" : "GLOBAL",
     key: kr ? "kr_" + grid.nx + "_" + grid.ny : "global_" + roundedLocationKey(location)};
 }
-async function collect(entry, env) {
-  const options = {attempts: 1, timeoutMs: 7000};
+async function collect(entry, env, scheduled=false) {
+  const options = {attempts: scheduled ? 1 : 2, timeoutMs: scheduled ? 7000 : 5000};
+  const airTask = entry.country==="KR" && env.AIRKOREA_API_KEY && env.AIRKOREA_API_KEY!=="UNCONFIGURED"
+    ? collectAirKorea(entry.location,env.AIRKOREA_API_KEY,{attempts:1,timeoutMs:4000}).catch(e=>{
+      console.warn("airkorea_unavailable",String(e?.message||e));return null;
+    }) : Promise.resolve(null);
   const payload = entry.country === "KR"
     ? await collectKma(entry.location, env.KMA_API_KEY, options)
     : await collectMetNorway(entry.location, options);
-  if (entry.country === "KR" && env.AIRKOREA_API_KEY && env.AIRKOREA_API_KEY !== "UNCONFIGURED") {
-    try {payload.airQuality = await collectAirKorea(entry.location, env.AIRKOREA_API_KEY, options);}
-    catch (e) {console.warn("airkorea_unavailable", String(e?.message || e));}
-  }
-  if (!validateContract(payload).valid) throw new Error("invalid_weather_contract");
-  return payload;
+  const air=await airTask;
+  if(air)payload.airQuality=air;
+  return requireFreshForecast(payload,entry.country);
 }
 async function markActive(env, entry, now, lastActive) {
   if (now - Number(lastActive || 0) < 3600000) return;
@@ -51,8 +55,9 @@ async function markActive(env, entry, now, lastActive) {
       entry.country, now, now - 3600000).run();
 }
 async function save(env, entry, payload, at) {
+  requireFreshForecast(payload,entry.country,at);
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO weather_cache (id,country,payload,fetched_at_ms) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,fetched_at_ms=excluded.fetched_at_ms,country=excluded.country")
+    env.DB.prepare("INSERT INTO weather_cache (id,country,payload,fetched_at_ms) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,fetched_at_ms=excluded.fetched_at_ms,country=excluded.country WHERE excluded.fetched_at_ms >= weather_cache.fetched_at_ms AND (CASE WHEN json_valid(weather_cache.payload) THEN (julianday(json_extract(weather_cache.payload,'$.source.issuedAt')) IS NULL OR julianday(json_extract(excluded.payload,'$.source.issuedAt')) >= julianday(json_extract(weather_cache.payload,'$.source.issuedAt'))) ELSE 1 END)")
       .bind(entry.key, entry.country, JSON.stringify(payload), at),
     env.DB.prepare("INSERT INTO weather_locations (id,lat,lon,name,station_name,country,last_active_at_ms,last_synced_at_ms) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET last_synced_at_ms=excluded.last_synced_at_ms")
       .bind(entry.key, entry.location.lat, entry.location.lon, entry.location.name, entry.location.stationName, entry.country, at, at)
@@ -102,6 +107,22 @@ export async function handleRequest(request, env, ctx, dependencies = {}) {
     checkedAt: new Date().toISOString()
   }, dbReady || kvReady ? 200 : 503, origin, env);
   }
+  if (url.pathname === "/weatherFreshness") {
+    if (!env.DB) return reply({ok:false,error:"freshness_database_unavailable"},503,origin,env);
+    const limited=await rateLimitResponse(request,env,origin);
+    if (limited) return limited;
+    const probes=[["domestic","/weatherApi?lat=37.5665&lon=126.978"],["global","/weatherApi?lat=51.5074&lon=-0.1278"]];
+    const results={};
+    for (const [name,path] of probes) {
+      const entry=parseLocation(new URL(path,url.origin));
+      try {
+        const row=await env.DB.prepare("SELECT payload,fetched_at_ms FROM weather_cache WHERE id=?").bind(entry.key).first();
+        results[name]=row?.payload?forecastFreshness(JSON.parse(row.payload),entry.country,Date.now(),ttlMs[entry.country]):{ready:false,reason:"cache_missing"};
+      } catch {results[name]={ready:false,reason:"cache_read_failed"};}
+    }
+    const ok=Object.values(results).every(r=>r.ready);
+    return reply({ok,forecasts:results,checkedAt:new Date().toISOString()},ok?200:503,origin,env);
+  }
   if (url.pathname === "/officialWarnings") {
     const limited = await rateLimitResponse(request, env, origin);
     if (limited) return limited;
@@ -141,12 +162,14 @@ export async function handleRequest(request, env, ctx, dependencies = {}) {
   if (record?.payload) {
     try {
       const payload = JSON.parse(record.payload);
-      const stale = now - Number(record.fetched_at_ms) > ttlMs[entry.country];
-      if (ctx?.waitUntil) ctx.waitUntil(markActive(env, entry, now, record.last_active_at_ms).catch(e =>
-        console.warn("d1_location_registration_failed", String(e?.message || e))));
+      const stale = now - Number(record.fetched_at_ms) > ttlMs[entry.country] || !forecastFreshness(payload,entry.country,now,ttlMs[entry.country]).ready;
+      const registration = ctx?.waitUntil ? markActive(env,entry,now,record.last_active_at_ms).catch(e=>{
+        console.warn("d1_location_registration_failed",entry.key,String(e?.message||e));
+      }) : Promise.resolve();
+      if (ctx?.waitUntil) ctx.waitUntil(registration);
       const refreshQueued = stale && Boolean(ctx?.waitUntil);
-      if (refreshQueued) ctx.waitUntil(refreshStale(env, entry, now, dependencies).catch(e =>
-        console.warn("weather_stale_refresh_unavailable", entry.key, String(e?.message || e))));
+      if (refreshQueued) ctx.waitUntil(registration.then(()=>refreshStale(env,entry,now,dependencies)).catch(e=>
+        console.warn("weather_stale_refresh_unavailable",entry.key,String(e?.message||e))));
       return reply({...payload, location: {...payload.location, name: entry.location.name, lat: entry.location.lat, lon: entry.location.lon},
         stale, cache: {hit: true, fallback: stale, refreshQueued}}, 200, origin, env,
         stale ? "no-store" : "public, max-age=60, s-maxage=60");
@@ -181,7 +204,9 @@ export async function handleScheduled(_controller, env, _ctx, dependencies = {})
       const entry = {key: row.id, country: row.country,
         location: {lat: row.lat, lon: row.lon, name: row.name, stationName: row.station_name}};
       try {
-        const payload = await (dependencies.collect || collect)(entry, env);
+        const lease = await env.DB.prepare("UPDATE weather_locations SET last_synced_at_ms=? WHERE id=? AND last_synced_at_ms < ?").bind(Date.now(),entry.key,Date.now()-120000).run();
+        if (Number(lease?.meta?.changes||0)!==1) continue;
+        const payload = await (dependencies.collect || ((entry,env)=>collect(entry,env,true)))(entry, env);
         await save(env, entry, payload, Date.now());
       } catch (e) {console.warn("weather_sync_failed", entry.key, String(e?.message || e));}
     }

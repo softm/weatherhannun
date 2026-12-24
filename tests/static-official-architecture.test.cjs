@@ -32,9 +32,12 @@ test("scheduled official resources overwrite stable latest files", () => {
   const workflow = read(".github/workflows/pages.yml");
   const collector = read("scripts/sync-official-data.mjs");
   assert.match(workflow, /cron: '7,22,37,52 \* \* \* \*'/);
-  assert.match(collector, /writeFile\(latestFile/);
-  assert.match(collector, /writeFile\(radarFile/);
-  assert.doesNotMatch(collector, /appendFile/);
+  const state = read("scripts/official-snapshot-state.mjs");
+  assert.match(state, /writeFile\(latestFile/);
+  assert.match(state, /writeFile\(radarFile/);
+  assert.match(collector, /persistSnapshot/);
+  assert.match(workflow, /actions\/cache\/restore@v4/);
+  assert.match(workflow, /actions\/cache\/save@v4/);
 });
 
 test("GitHub Pages publishes only the explicit public artifact", () => {

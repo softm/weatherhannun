@@ -25,6 +25,17 @@ export function parseOfficialWarningText(text) {
   }).filter(Boolean);
 }
 
+// A 200 HTML/error body or a malformed row must never become "no warnings".
+export function parseVerifiedWarningText(text) {
+  const raw=String(text||"");
+  const lines=raw.split(/\r?\n/).filter(line=>line.trim() && !line.trim().startsWith("#"));
+  const parsed=parseOfficialWarningText(raw);
+  if (lines.length && parsed.length===lines.length && parsed.every(row=>Number.isFinite(Date.parse(row.announcedAt))&&Number.isFinite(Date.parse(row.effectiveAt)))) return parsed;
+  // KMA text API empty result must have its explicit framing, not an empty/error body.
+  if (!lines.length && /^#START7777\s*$/m.test(raw) && /^#END7777\s*$/m.test(raw) && !/error|오류|인증|실패|denied/i.test(raw)) return [];
+  throw new Error("invalid_official_warning_response");
+}
+
 export async function collectOfficialWarnings(apiKey, dependencies = {}, at = new Date()) {
   if (!configured(apiKey)) throw new Error("kma_api_hub_key_missing");
   const url = new URL("https://apihub.kma.go.kr/api/typ01/url/wrn_now_data_new.php");
@@ -36,7 +47,7 @@ export async function collectOfficialWarnings(apiKey, dependencies = {}, at = ne
   if (!dependencies.fetch) options.signal = AbortSignal.timeout(7000);
   const response = await request(url, options);
   if (!response.ok) throw new Error(`kma_warning_http_${response.status}`);
-  const warnings = parseOfficialWarningText(await response.text());
+  const warnings = parseVerifiedWarningText(await response.text());
   return {
     schemaVersion: 1,
     status: "ready",

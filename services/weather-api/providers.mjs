@@ -14,7 +14,7 @@ export async function fetchJson(url, {headers = {}, attempts = 3, timeoutMs = 12
     const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetchImpl(url, {headers, signal: controller.signal});
-      if (!response.ok) { const error = new Error(`upstream_${response.status}`); error.retryable = response.status === 429 || response.status >= 500; throw error; }
+      if (!response.ok) { const error = new Error(`upstream_${response.status}`); error.retryable = response.status >= 500; throw error; }
       return await response.json();
     } catch (error) {
       lastError = error; if (attempt + 1 >= attempts || error.retryable === false) break; await sleep(300 * (2 ** attempt) + Math.floor(Math.random() * 100));
@@ -64,7 +64,7 @@ const issueIso = base => `${base.baseDate.slice(0, 4)}-${base.baseDate.slice(4, 
 function normalizeKmaHourly(items) {
   const byTime = new Map();
   for (const item of items) { const time = `${item.fcstDate.slice(0, 4)}-${item.fcstDate.slice(4, 6)}-${item.fcstDate.slice(6, 8)}T${item.fcstTime.slice(0, 2)}:${item.fcstTime.slice(2)}:00+09:00`; const row = byTime.get(time) || {time}; row[item.category] = item.fcstValue; byTime.set(time, row); }
-  return [...byTime.values()].sort((a, b) => a.time.localeCompare(b.time)).map(row => ({time: row.time, temperature: numberOrNull(row.TMP ?? row.T1H), apparentTemperature: null, humidity: numberOrNull(row.REH), windSpeed: numberOrNull(row.WSD), windDirection: numberOrNull(row.VEC), windGust: null, precipitation: parseKmaPrecipitation(row.PCP ?? row.RN1), precipitationProbability: numberOrNull(row.POP), conditionCode: kmaConditionCode(row.SKY, row.PTY), providerCondition: {sky: row.SKY ?? null, precipitationType: row.PTY ?? null}, isDay: Number(row.time.slice(11, 13)) >= 6 && Number(row.time.slice(11, 13)) < 18 ? 1 : 0, uvIndex: null}));
+  return [...byTime.values()].sort((a, b) => a.time.localeCompare(b.time)).map(row => ({time: row.time, temperature: numberOrNull(row.TMP ?? row.T1H), apparentTemperature: null, humidity: numberOrNull(row.REH), windSpeed: numberOrNull(row.WSD), windDirection: numberOrNull(row.VEC), windGust: null, precipitation: (row.PCP ?? row.RN1)==null ? null : parseKmaPrecipitation(row.PCP ?? row.RN1), precipitationProbability: numberOrNull(row.POP), conditionCode: kmaConditionCode(row.SKY, row.PTY), providerCondition: {sky: row.SKY ?? null, precipitationType: row.PTY ?? null}, isDay: Number(row.time.slice(11, 13)) >= 6 && Number(row.time.slice(11, 13)) < 18 ? 1 : 0, uvIndex: null}));
 }
 
 export async function collectKma(location, serviceKey, {now = new Date(), ...options} = {}) {
@@ -77,14 +77,21 @@ export async function collectKma(location, serviceKey, {now = new Date(), ...opt
     kmaRequest(serviceKey, "getVilageFcst", {...common, base_date: villageBase.baseDate, base_time: villageBase.baseTime}, options),
   ]);
   if (villageResult.status !== "fulfilled") throw villageResult.reason;
-  const villageItems = kmaItems(villageResult.value, "kma_village"), ultraItems = ultraResult.status === "fulfilled" ? kmaItems(ultraResult.value, "kma_ultra") : [];
+  const villageItems = kmaItems(villageResult.value, "kma_village");
+  if (villageItems.some(row=>String(row.baseDate)!==villageBase.baseDate || String(row.baseTime)!==villageBase.baseTime)) throw new Error("kma_village_issue_mismatch");
+  const optionalItems = (result,label) => {
+    if (result.status!=="fulfilled") return [];
+    try {return kmaItems(result.value,label);} catch {return [];}
+  };
+  const ultraItems = optionalItems(ultraResult,"kma_ultra");
+  const observationItems = optionalItems(observationResult,"kma_observation");
   const hourly = [...new Map(normalizeKmaHourly([...ultraItems, ...villageItems]).map(row => [row.time, row])).values()].sort((a, b) => a.time.localeCompare(b.time)); let current = null;
-  if (observationResult.status === "fulfilled") {
-    const values = Object.fromEntries(kmaItems(observationResult.value, "kma_observation").map(item => [item.category, item.obsrValue])), time = issueIso(observationBase);
-    current = {time, temperature: numberOrNull(values.T1H), apparentTemperature: null, humidity: numberOrNull(values.REH), windSpeed: numberOrNull(values.WSD), windDirection: numberOrNull(values.VEC), windGust: null, precipitation: parseKmaPrecipitation(values.RN1), precipitationProbability: null, conditionCode: hourly[0]?.conditionCode ?? null, providerCondition: null, isDay: Number(time.slice(11, 13)) >= 6 && Number(time.slice(11, 13)) < 18 ? 1 : 0, uvIndex: null};
+  if (observationItems.length) {
+    const values = Object.fromEntries(observationItems.map(item => [item.category, item.obsrValue])), time = issueIso(observationBase);
+    current = {time, temperature: numberOrNull(values.T1H), apparentTemperature: null, humidity: numberOrNull(values.REH), windSpeed: numberOrNull(values.WSD), windDirection: numberOrNull(values.VEC), windGust: null, precipitation: values.RN1==null ? null : parseKmaPrecipitation(values.RN1), precipitationProbability: null, conditionCode: hourly[0]?.conditionCode ?? null, providerCondition: null, isDay: Number(time.slice(11, 13)) >= 6 && Number(time.slice(11, 13)) < 18 ? 1 : 0, uvIndex: null};
     current.apparentTemperature = apparentTemperature(current.temperature, current.humidity, current.windSpeed);
   } else if (hourly.length) { current = {...hourly[0]}; current.apparentTemperature = apparentTemperature(current.temperature, current.humidity, current.windSpeed); }
-  return {...emptyContract({...location, country: "KR", timezone: "Asia/Seoul", grid: {nx, ny}}, "kma"), current, hourly, daily: aggregateDaily(hourly), source: {provider: "kma", issuedAt: issueIso(villageBase), observedAt: current?.time || null, fetchedAt: new Date().toISOString(), attribution: "기상청 초단기실황·초단기예보·단기예보", license: "공공누리 제1유형 표시", partial: observationResult.status !== "fulfilled" || ultraResult.status !== "fulfilled"}};
+  return {...emptyContract({...location, country: "KR", timezone: "Asia/Seoul", grid: {nx, ny}}, "kma"), current, hourly, daily: aggregateDaily(hourly), source: {provider: "kma", issuedAt: issueIso(villageBase), observedAt: observationItems.length ? current?.time || null : null, fetchedAt: new Date().toISOString(), attribution: "기상청 초단기실황·초단기예보·단기예보", license: "공공누리 제1유형 표시", partial: !observationItems.length || !ultraItems.length}};
 }
 
 const AIRKOREA_TM = "+proj=tmerc +lat_0=38 +lon_0=127.0028902777778 +k=1 +x_0=200000 +y_0=500000 +ellps=bessel +towgs84=-146.43,507.89,681.46 +units=m +no_defs";
