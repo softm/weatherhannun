@@ -24,7 +24,23 @@ test('햄버거 메뉴는 바깥 클릭과 ESC 및 기능 선택으로 닫힌다
 
 test('햄버거 메뉴 자산은 오프라인 셸에 포함된다',()=>{
   const sw=read('sw.js');
-  assert.match(sw,/weatherhannun-shell-v116-region-scroll/);
-  assert.match(sw,/header-menu\.css\?v=1/);
+  assert.match(sw,/weatherhannun-shell-v117-desktop-nav/);
+  assert.match(sw,/header-menu\.css\?v=2/);
   assert.match(sw,/header-menu\.js\?v=2/);
+});
+
+test('PC 빠른 메뉴는 7개 기존 화면을 공유하며 모바일/드로어 ID를 중복하지 않는다',()=>{
+  const html=read('index.html'),css=read('header-menu.css'),app=read('app.js');
+  const nav=html.match(/<nav class="desktop-quick-nav"[^>]*>([\s\S]*?)<\/nav>/)?.[1];
+  assert.ok(nav);
+  assert.deepEqual([...nav.matchAll(/data-view="([^"]+)"/g)].map(x=>x[1]),['today','briefing','hourly','weekly','activity','map','compare']);
+  assert.equal([...nav.matchAll(/aria-current="page"/g)].length,1);
+  assert.match(html,/<nav class="mobile-nav"/);
+  assert.match(css,/\.desktop-quick-nav\{display:none\}/);
+  assert.match(css,/@media\(min-width:711px\)/);
+  assert.match(css,/html:not\(\[data-native-insets="true"\]\) \.topbar\{position:sticky;top:0;height:auto/);
+  assert.match(app,/querySelectorAll\("\[data-view\]"\)/);
+  assert.match(app,/classList\.contains\("nav-button"\)/);
+  assert.match(read('sw.js'),/header-menu\.css\?v=2/);
+  assert.match(html,/header-menu\.css\?v=2/);
 });
