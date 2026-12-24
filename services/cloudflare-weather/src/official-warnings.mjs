@@ -40,7 +40,9 @@ function warningTime(value) {
   return Number.isFinite(date.getTime()) && compactKst(date) === value ? iso : null;
 }
 function warningRow(line) {
-  const part = warningFields(line);
+  return warningPart(warningFields(line));
+}
+function warningPart(part) {
   if (!part || part.length !== 9 || part.slice(0,4).some(v=>!v)) return null;
   if (!/^[WRCDONVTSYHF]$/.test(part[6]) || !/^[123]$/.test(part[7]) || !/^[1-7]$/.test(part[8])) return null;
   const announcedAt = warningTime(part[4]), effectiveAt = warningTime(part[5]);
@@ -72,10 +74,31 @@ export function parseVerifiedWarningText(text) {
   return invalid(rows.length ? "malformed_row" : "unverified_empty");
 }
 
+// API Hub documents disp=1 (JSON). The authenticated CSV response can lack
+// an END marker and has extra columns, so never relax CSV framing to accept it.
+// A complete JSON array is the verified transport envelope; every row must
+// contain the documented fields and pass the same semantic checks as CSV.
+const WARNING_JSON_FIELDS = ["REG_UP","REG_UP_KO","REG_ID","REG_KO","TM_FC","TM_EF","WRN","LVL","CMD"];
+export function parseVerifiedWarningJson(text) {
+  const invalid = reason => { throw new Error("invalid_official_warning_response:"+reason); };
+  const raw = String(text || "").replace(/^\uFEFF/,"").trim();
+  if (/<(?:!doctype|html|body)/i.test(raw)) invalid("provider_error_body");
+  let value;
+  try { value = JSON.parse(raw); } catch { return invalid("invalid_json"); }
+  if (!Array.isArray(value)) return invalid("invalid_json_shape");
+  const rows = value.map(item=>{
+    if (!item || typeof item !== "object" || Array.isArray(item) || !WARNING_JSON_FIELDS.every(key=>Object.hasOwn(item,key) && typeof item[key]==="string")) return null;
+    return warningPart(WARNING_JSON_FIELDS.map(key=>item[key].trim()));
+  });
+  if (!rows.every(Boolean)) return invalid("malformed_row");
+  // Only a syntactically complete, explicit [] is verified no-warning data.
+  return rows;
+}
+
 export async function collectOfficialWarnings(apiKey, dependencies = {}, at = new Date()) {
   if (!configured(apiKey)) throw new Error("kma_api_hub_key_missing");
   const url = new URL("https://apihub.kma.go.kr/api/typ01/url/wrn_now_data_new.php");
-  for (const [key, value] of Object.entries({fe: "f", tm: compactKst(at), disp: "0", help: "0", authKey: apiKey})) {
+  for (const [key, value] of Object.entries({fe: "f", tm: compactKst(at), disp: "1", help: "0", authKey: apiKey})) {
     url.searchParams.set(key, value);
   }
   const request = dependencies.fetch || fetch;
@@ -83,7 +106,7 @@ export async function collectOfficialWarnings(apiKey, dependencies = {}, at = ne
   if (!dependencies.fetch) options.signal = AbortSignal.timeout(7000);
   const response = await request(url, options);
   if (!response.ok) throw new Error(`kma_warning_http_${response.status}`);
-  const warnings = parseVerifiedWarningText(await response.text());
+  const warnings = parseVerifiedWarningJson(await response.text());
   return {
     schemaVersion: 1,
     status: "ready",

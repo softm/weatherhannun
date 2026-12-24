@@ -14,59 +14,38 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Inspect authenticated warning response structure only
+      - name: Verify both warning collectors against one authenticated JSON response
         env:
           KMA_API_HUB_KEY: ${{ secrets.KMA_API_HUB_KEY }}
         run: |
           node --input-type=module <<'NODE'
-          import {parseVerifiedWarningText} from './services/cloudflare-weather/src/official-warnings.mjs';
+          import {collectOfficialWarnings,parseVerifiedWarningJson} from './services/cloudflare-weather/src/official-warnings.mjs';
+          import {warnings} from './scripts/sync-official-data.mjs';
           const key=process.env.KMA_API_HUB_KEY;
           if (!key) {console.log('probe_skipped_no_key');process.exit(1);}
-          const classify=line=>{
-            if (/^#START7777$/.test(line)) return 'start_exact';
-            if (/^#END7777$/.test(line)) return 'end_exact';
-            if (/^#7777END$/.test(line)) return 'end_reverse';
-            if (/^#\s*START\s*7777\s*[,;]?$/.test(line)) return 'start_delimited';
-            if (/^#\s*END\s*7777\s*[,;]?$/.test(line)) return 'end_delimited';
-            if (/^#\s*7777\s*END\s*[,;]?$/.test(line)) return 'end_reverse_delimited';
-            if (line.includes('START7777')) return 'start_marker_embedded';
-            if (line.includes('END7777')||line.includes('7777END')) return 'end_marker_embedded';
-            if (line==='#') return 'comment_separator';
-            if (/^#?\s*REG_UP[\s,]/.test(line)) return 'column_header';
-            if (/error|오류|인증|실패|denied|unauthorized|<html/i.test(line)) return 'error_like';
-            if (line.startsWith('#')) return 'other_comment';
-            return /^\s*\{/.test(line)?'json_like':line.includes(',')?'csv_data':'other_data';
-          };
-          const kst=at=>new Date(at.getTime()+9*3600000).toISOString().replace(/\D/g,'').slice(0,12);
-          let failed=false;
-          for (const disp of ['0','1']) {
-            try {
-              const u=new URL('https://apihub.kma.go.kr/api/typ01/url/wrn_now_data_new.php');
-              for(const [k,v] of Object.entries({fe:'f',tm:kst(new Date()),disp,help:'0',authKey:key}))u.searchParams.set(k,v);
-              const res=await fetch(u,{redirect:'error',signal:AbortSignal.timeout(15000),headers:{'user-agent':'weatherhannun-official-sync/1.0'}});
-              const reader=res.body?.getReader(),chunks=[];let bytes=0;
-              if(reader)try{while(true){const {value,done}=await reader.read();if(done)break;bytes+=value.length;if(bytes>524288){await reader.cancel();throw Error('oversize');}chunks.push(value);}}finally{reader.releaseLock();}
-              const raw=Buffer.concat(chunks).toString('utf8');const lines=raw.replace(/^\uFEFF/,'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
-              if(disp==='0'){
-                const kinds=lines.map(classify);
-                const comments=lines.filter(l=>l.startsWith('#')&&!/^#START7777$/.test(l));
-                const data=lines.filter(l=>!l.startsWith('#')&&classify(l)!=='column_header');
-                const counts={};for(const l of data){const n=l.split(',').length;counts[n]=(counts[n]||0)+1;}
-                const declared=comments.flatMap(l=>{const m=l.match(/(?:total(?:count)?|row(?:count)?|count|자료\s*수|건수|개수)\s*[:=]\s*(\d+)/i);return m?[Number(m[1])]:[];});
-                console.log(JSON.stringify({disp,http:res.status,bytes,lines:lines.length,contentLengthPresent:res.headers.has('content-length'),endsWithNewline:/\r?\n$/.test(raw),firstKinds:kinds.slice(0,22),lastKinds:kinds.slice(-5),dataCount:data.length,fieldCounts:counts,declaredCounts:declared,headerAfterStart:kinds.indexOf('column_header')>kinds.indexOf('start_exact')}));
-              }else{
-                let obj;try{obj=JSON.parse(raw);}catch{console.log(JSON.stringify({disp,http:res.status,bytes,validJson:false,firstKinds:lines.map(classify).slice(0,6)}));failed=true;continue;}
-                const known=/^(?:response|header|body|items|item|data|result|resultCode|resultMsg|totalCount|count|size|status|message|REG_UP|REG_UP_KO|REG_ID|REG_KO|TM_FC|TM_EF|WRN|LVL|CMD|reg_up|reg_up_ko|reg_id|reg_ko|tm_fc|tm_ef|wrn|lvl|cmd|regUp|regUpKo|regId|regKo|tmFc|tmEf|wrn|lvl|cmd|list|records|warnings|success)$/i;
-                const shape=(v,depth=0)=>{
-                  if(depth>5)return typeof v;
-                  if(Array.isArray(v))return {type:'array',length:v.length,first:v.length?shape(v[0],depth+1):null};
-                  if(v&&typeof v==='object'){let o={},unknown=0;for(const [k,val] of Object.entries(v)){if(known.test(k))o[k]=shape(val,depth+1);else unknown++;}return {type:'object',keys:o,unknown};}
-                  return {type:typeof v};
-                };
-                console.log(JSON.stringify({disp,http:res.status,bytes,validJson:true,shape:shape(obj)}));
-              }
-              if(!res.ok)failed=true;
-            }catch{console.log(JSON.stringify({disp,probe:'network_or_size_error'}));failed=true;}
+          const at=new Date(),tm=new Date(at.getTime()+9*3600000).toISOString().replace(/\D/g,'').slice(0,12);
+          const url=new URL('https://apihub.kma.go.kr/api/typ01/url/wrn_now_data_new.php');
+          for(const [k,v] of Object.entries({fe:'f',tm,disp:'1',help:'0',authKey:key}))url.searchParams.set(k,v);
+          let raw='',http=null,bytes=0;
+          try {
+            const res=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(15000),headers:{'user-agent':'weatherhannun-official-sync/1.0'}});
+            http=res.status;
+            const reader=res.body?.getReader(),chunks=[];
+            if(reader)try{while(true){const {value,done}=await reader.read();if(done)break;bytes+=value.length;if(bytes>524288){await reader.cancel();throw Error('oversize');}chunks.push(value);}}finally{reader.releaseLock();}
+            raw=Buffer.concat(chunks).toString('utf8');
+            if(!res.ok){console.log(JSON.stringify({http,bytes,result:'http_failure'}));process.exit(1);}
+            const shape=JSON.parse(raw);
+            const formatCounts={};if(Array.isArray(shape))for(const row of shape)for(const k of ['TM_FC','TM_EF']){const v=row?.[k],kind=typeof v==='string'?( /^\d{12}$/.test(v.trim())?'compact12':/^\d{4}-\d{2}-\d{2}/.test(v.trim())?'date_formatted':'other_string'):typeof v;formatCounts[k+':'+kind]=(formatCounts[k+':'+kind]||0)+1;}
+            console.log(JSON.stringify({http,bytes,topLevel:Array.isArray(shape)?'array':typeof shape,rawRowCount:Array.isArray(shape)?shape.length:null,formatCounts}));
+            const rows=parseVerifiedWarningJson(raw);
+            const replay=async u=>{if(u.href!==url.href)throw Error('request_contract_mismatch');return new Response(raw);};
+            const liveWorker=await collectOfficialWarnings(key,{fetch:replay},at);
+            const liveStatic=await warnings(at,{request:replay});
+            const equal=JSON.stringify(rows)===JSON.stringify(liveWorker.kma.warnings)&&JSON.stringify(rows)===JSON.stringify(liveStatic);
+            console.log(JSON.stringify({result:equal?'pass':'mismatch',http,parsedRows:rows.length,workerRows:liveWorker.kma.warnings.length,staticRows:liveStatic.length,identical:equal,warningKindCount:new Set(rows.map(x=>x.warningCode)).size}));
+            if(!equal)process.exitCode=1;
+          } catch(e) {
+            const result=/^invalid_official_warning_response:(provider_error_body|invalid_json|invalid_json_shape|malformed_row)$/.test(e?.message||'')?e.message:'probe_failed';
+            console.log(JSON.stringify({http,bytes,result}));process.exitCode=1;
           }
-          if(failed)process.exitCode=1;
           NODE
