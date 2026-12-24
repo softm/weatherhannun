@@ -65,23 +65,25 @@ test("duplicate today's data in yesterday slot cannot replace normal observation
   assert.deepEqual((await state.readSnapshot(dir)).feed.kma.observations,obs);
 });
 
-test("static warning collector accepts documented CSV and rejects partial or error responses", async()=>{
+test("static warning collector requests documented JSON while CSV remains fail closed", async()=>{
   const {warnings}=await import("../scripts/sync-official-data.mjs");
+  const {parseVerifiedWarningText}=await import("../services/cloudflare-weather/src/official-warnings.mjs");
   const makeUrl=(path,params)=>new URL(path+"?"+new URLSearchParams(params),"https://example.invalid");
   const collect=body=>warnings(now,{makeUrl,request:async url=>{
-    assert.equal(url.searchParams.get("disp"),"0");
+    assert.equal(url.searchParams.get("disp"),"1");
     assert.equal(url.searchParams.get("tm"),"202612241000");
     return new Response(body);
   }});
-  const row='11,서울특별시,L101,"서울 동부, 북부",202612240930,202612241000,W,2,1';
-  const framing=body=>"#START7777\n"+body+"\n#END7777";
-  const result=await collect(framing("REG_UP,REG_UP_KO,REG_ID,REG_KO,TM_FC,TM_EF,WRN,LVL,CMD\n"+row+","));
+  const row={REG_UP:"11",REG_UP_KO:"서울특별시",REG_ID:"L101",REG_KO:"서울 동부, 북부",TM_FC:"202612240930",TM_EF:"202612241000",WRN:"W",LVL:"2",CMD:"1",EXTRA:"ignored"};
+  const result=await collect(JSON.stringify([row]));
   assert.equal(result[0].regionName,"서울 동부, 북부");
   assert.equal(result[0].announcedAt,"2026-12-24T09:30:00+09:00");
-  assert.deepEqual(await collect(framing("")),[]);
-  for(const bad of ["", "<html>504</html>", "#START7777\n"+row, framing(row+"\ninvalid"), framing(row.replace("202612240930","202602310930")), framing("# 인증 오류"), framing(row.replace("W,2,1","W,2,1,unknown"))]){
+  assert.deepEqual(await collect("[]"),[]);
+  for(const bad of ["", "<html>504</html>", "[", JSON.stringify([row]).slice(0,-1), "{}", '{"error":"denied"}', JSON.stringify([row,{...row,TM_FC:"202602310930"}]), JSON.stringify([{...row,WRN:"X"}]), JSON.stringify([{...row,CMD:null}]), "#START7777\n#END7777"]){
     await assert.rejects(collect(bad),/invalid_official_warning_response/);
   }
+  assert.throws(()=>parseVerifiedWarningText("# KMA metadata\n#START7777\n11,서울,L101,서울,202612240900,202612241000,W,2,1,extra,"),/incomplete_frame/);
+  assert.deepEqual(parseVerifiedWarningText("#START7777\n#END7777"),[]);
 });
 
 test("radar requests exact HB binary with extended bounded body timeout",async()=>{
@@ -154,6 +156,42 @@ test("shared warning parser never rewrites D1 when stale cache refresh is malfor
   const DB={prepare:()=>({bind:()=>({first:async()=>({payload:original}),run:async()=>{writes++;}})})};
   await assert.rejects(getOfficialWarnings({DB,KMA_API_HUB_KEY:"mock-only"},{
     fetch:async()=>new Response("#START7777\n11,서울,L101,서울,202612240900,202612241000,W,2,1")
-  }),/invalid_official_warning_response:incomplete_frame/);
+  }),/invalid_official_warning_response:invalid_json/);
   assert.equal(writes,0);
+});
+
+
+test("Worker and static warning paths normalize the same complete JSON; fail closed without D1 overwrite",async()=>{
+  const {collectOfficialWarnings,getOfficialWarnings}=await import("../services/cloudflare-weather/src/official-warnings.mjs");
+  const {warnings}=await import("../scripts/sync-official-data.mjs");
+  const row={REG_UP:"11",REG_UP_KO:"서울특별시",REG_ID:"L101",REG_KO:"서울",TM_FC:"202612240900",TM_EF:"202612241000",WRN:"W",LVL:"2",CMD:"1"};
+  const payload=JSON.stringify([row]);
+  const fake=async url=>{
+    assert.equal(url.searchParams.get("disp"),"1");
+    return new Response(payload);
+  };
+  const worker=await collectOfficialWarnings("mock-only",{fetch:fake},now);
+  const staticRows=await warnings(now,{request:fake,makeUrl:(path,params)=>new URL(path+"?"+new URLSearchParams(params),"https://example.invalid")});
+  assert.deepEqual(worker.kma.warnings,staticRows);
+  let writes=0;
+  const old={schemaVersion:1,status:"ready",generatedAt:"2026-01-01T00:00:00Z",kma:{warnings:[row]}};
+  const DB={prepare:()=>({bind:()=>({first:async()=>({payload:JSON.stringify(old)}),run:async()=>{writes++;}})})};
+  for(const bad of [payload.slice(0,-1),JSON.stringify([row,{...row,TM_EF:"invalid"}]),'{"error":"denied"}']){
+    await assert.rejects(getOfficialWarnings({DB,KMA_API_HUB_KEY:"mock-only"},{fetch:async()=>new Response(bad)}),/invalid_official_warning_response/);
+  }
+  assert.equal(writes,0);
+  const result=await getOfficialWarnings({DB,KMA_API_HUB_KEY:"mock-only"},{fetch:fake});
+  assert.equal(result.kma.warnings.length,1);
+  assert.equal(writes,1);
+});
+
+
+test("authenticated JSON public severity labels normalize exactly to existing warning codes",async()=>{
+  const {parseVerifiedWarningJson}=await import("../services/cloudflare-weather/src/official-warnings.mjs");
+  const row={REG_UP:"11",REG_UP_KO:"서울특별시",REG_ID:"L101",REG_KO:"서울",TM_FC:"202612240900",TM_EF:"202612241000",WRN:"풍랑",LVL:"예비",CMD:"발표"};
+  const result=parseVerifiedWarningJson(JSON.stringify([row,{...row,WRN:"강풍",LVL:"주의"},{...row,WRN:"호우",LVL:"경보",CMD:"해제"},{...row,WRN:"대설",LVL:"주의보",CMD:"변경해제"}]));
+  assert.deepEqual(result.map(r=>[r.warningCode,r.level,r.command]),[["V","1","1"],["W","2","1"],["R","3","3"],["S","2","7"]]);
+  for(const bad of [{...row,WRN:"미확인"},{...row,LVL:"주의 가능성"},{...row,CMD:"미확인"},{...row,REG_ID:""}]){
+    assert.throws(()=>parseVerifiedWarningJson(JSON.stringify([row,bad])),/malformed_row/);
+  }
 });

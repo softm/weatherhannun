@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { readSnapshot, restoreSnapshot, persistSnapshot, validObservations } from "./official-snapshot-state.mjs";
-import { parseVerifiedWarningText } from "../services/cloudflare-weather/src/official-warnings.mjs";
+import { parseVerifiedWarningJson } from "../services/cloudflare-weather/src/official-warnings.mjs";
 import { deflateSync } from "node:zlib";
 
 const KMA_KEY = process.env.KMA_API_HUB_KEY || "";
@@ -107,8 +107,8 @@ async function observations(at) {
   return rows;
 }
 export async function warnings(at, {request=fetchOk, makeUrl=kmaUrl}={}) {
-  const text = await request(makeUrl("/api/typ01/url/wrn_now_data_new.php", { fe: "f", tm: compact(at), disp: "0", help: "0" })).then(r => r.text());
-  return parseVerifiedWarningText(text);
+  const text = await request(makeUrl("/api/typ01/url/wrn_now_data_new.php", { fe: "f", tm: compact(at), disp: "1", help: "0" })).then(r => r.text());
+  return parseVerifiedWarningJson(text);
 }
 function crc32(buffer) {
   let value = 0xffffffff;

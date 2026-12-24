@@ -40,7 +40,9 @@ function warningTime(value) {
   return Number.isFinite(date.getTime()) && compactKst(date) === value ? iso : null;
 }
 function warningRow(line) {
-  const part = warningFields(line);
+  return warningPart(warningFields(line));
+}
+function warningPart(part) {
   if (!part || part.length !== 9 || part.slice(0,4).some(v=>!v)) return null;
   if (!/^[WRCDONVTSYHF]$/.test(part[6]) || !/^[123]$/.test(part[7]) || !/^[1-7]$/.test(part[8])) return null;
   const announcedAt = warningTime(part[4]), effectiveAt = warningTime(part[5]);
@@ -72,10 +74,40 @@ export function parseVerifiedWarningText(text) {
   return invalid(rows.length ? "malformed_row" : "unverified_empty");
 }
 
+// API Hub documents disp=1 (JSON). The authenticated CSV response can lack
+// an END marker and has extra columns, so never relax CSV framing to accept it.
+// A complete JSON array is the verified transport envelope; every row must
+// contain the documented fields and pass the same semantic checks as CSV.
+const WARNING_JSON_FIELDS = ["REG_UP","REG_UP_KO","REG_ID","REG_KO","TM_FC","TM_EF","WRN","LVL","CMD"];
+// JSON uses Korean labels (observed 풍랑/강풍, 예비/주의, 발표).
+// Also accept documented coded values, preserving the existing client contract.
+const WARNING_KIND = new Map(Object.entries({"강풍":"W","호우":"R","한파":"C","건조":"D","폭풍해일":"O","지진해일":"N","풍랑":"V","태풍":"T","대설":"S","황사":"Y","폭염":"H","안개":"F"}));
+const WARNING_LEVEL = new Map(Object.entries({"예비":"1","예비특보":"1","주의":"2","주의보":"2","경보":"3"}));
+const WARNING_COMMAND = new Map(Object.entries({"발표":"1","대치":"2","해제":"3","대치해제":"4","연장":"5","변경":"6","변경해제":"7"}));
+export function parseVerifiedWarningJson(text) {
+  const invalid = reason => { throw new Error("invalid_official_warning_response:"+reason); };
+  const raw = String(text || "").replace(/^\uFEFF/,"").trim();
+  if (/<(?:!doctype|html|body)/i.test(raw)) invalid("provider_error_body");
+  let value;
+  try { value = JSON.parse(raw); } catch { return invalid("invalid_json"); }
+  if (!Array.isArray(value)) return invalid("invalid_json_shape");
+  const rows = value.map(item=>{
+    if (!item || typeof item !== "object" || Array.isArray(item) || !WARNING_JSON_FIELDS.every(key=>Object.hasOwn(item,key) && typeof item[key]==="string")) return null;
+    const part = WARNING_JSON_FIELDS.map(key=>item[key].trim());
+    part[6] = WARNING_KIND.get(part[6]) ?? part[6];
+    part[7] = WARNING_LEVEL.get(part[7]) ?? part[7];
+    part[8] = WARNING_COMMAND.get(part[8]) ?? part[8];
+    return warningPart(part);
+  });
+  if (!rows.every(Boolean)) return invalid("malformed_row");
+  // Only a syntactically complete, explicit [] is verified no-warning data.
+  return rows;
+}
+
 export async function collectOfficialWarnings(apiKey, dependencies = {}, at = new Date()) {
   if (!configured(apiKey)) throw new Error("kma_api_hub_key_missing");
   const url = new URL("https://apihub.kma.go.kr/api/typ01/url/wrn_now_data_new.php");
-  for (const [key, value] of Object.entries({fe: "f", tm: compactKst(at), disp: "0", help: "0", authKey: apiKey})) {
+  for (const [key, value] of Object.entries({fe: "f", tm: compactKst(at), disp: "1", help: "0", authKey: apiKey})) {
     url.searchParams.set(key, value);
   }
   const request = dependencies.fetch || fetch;
@@ -83,7 +115,7 @@ export async function collectOfficialWarnings(apiKey, dependencies = {}, at = ne
   if (!dependencies.fetch) options.signal = AbortSignal.timeout(7000);
   const response = await request(url, options);
   if (!response.ok) throw new Error(`kma_warning_http_${response.status}`);
-  const warnings = parseVerifiedWarningText(await response.text());
+  const warnings = parseVerifiedWarningJson(await response.text());
   return {
     schemaVersion: 1,
     status: "ready",
