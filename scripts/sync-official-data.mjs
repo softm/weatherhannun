@@ -27,10 +27,11 @@ function number(value) {
   return Number.isFinite(parsed) && parsed > -900 ? parsed : null;
 }
 // Two bounded attempts for transient network/5xx failures only, never 429 or auth errors.
-export async function fetchOk(url, {fetchImpl=fetch, pause=ms=>new Promise(r=>setTimeout(r,ms)), timeoutMs=15000}={}) {
+export async function fetchOk(url, {fetchImpl=fetch, pause=ms=>new Promise(r=>setTimeout(r,ms)), timeoutMs=15000, maxBytes=Infinity}={}) {
   const path = new URL(url).pathname;
   for (let attempt=0; attempt<2; attempt++) {
     const signal = AbortSignal.timeout(timeoutMs);
+    let stage = "headers";
     try {
       const response = await fetchImpl(url,{headers:{"user-agent":"weatherhannun-official-sync/1.0"},signal});
       if (!response.ok) {
@@ -39,10 +40,37 @@ export async function fetchOk(url, {fetchImpl=fetch, pause=ms=>new Promise(r=>se
         throw error;
       }
       // Consume the body under the same timeout, including stalled partial responses.
-      const body = await response.arrayBuffer();
+      stage = "body";
+      let body;
+      if (Number.isFinite(maxBytes)) {
+        // Bound the decompressed payload too; Content-Length alone is insufficient.
+        const reader = response.body?.getReader();
+        const chunks = [];
+        let size = 0;
+        if (reader) {
+          try {
+            while (true) {
+              const {done,value} = await reader.read();
+              if (done) break;
+              size += value.byteLength;
+              if (size > maxBytes) {
+                const error = new Error("response_size_exceeded "+path);
+                error.retryable = false;
+                await reader.cancel().catch(()=>{});
+                throw error;
+              }
+              chunks.push(value);
+            }
+          } finally { reader.releaseLock(); }
+        }
+        body = Buffer.concat(chunks,size);
+      } else body = await response.arrayBuffer();
       return new Response(body,{status:response.status,headers:response.headers});
     } catch (error) {
-      if (attempt===1 || error.retryable===false) throw new Error(error.retryable!==undefined ? error.message : "network_timeout "+path);
+      if (attempt===1 || error.retryable===false) {
+        const reason = signal.aborted || error.name === "TimeoutError" || error.name === "AbortError" ? "network_timeout" : "network_error";
+        throw new Error(error.retryable!==undefined ? error.message : reason+"_"+stage+" "+path);
+      }
       await pause(500);
     }
   }
@@ -78,8 +106,8 @@ async function observations(at) {
   if (!rows.length || rows.some(r => Date.parse(r.observedAt)!==at.getTime() || !Number.isFinite(r.temperature))) throw new Error("observation_time_or_value_invalid");
   return rows;
 }
-async function warnings(at) {
-  const text = await fetchOk(kmaUrl("/api/typ01/url/wrn_now_data_new.php", { fe: "f", tm: compact(at), disp: "0", help: "0" })).then(r => r.text());
+export async function warnings(at, {request=fetchOk, makeUrl=kmaUrl}={}) {
+  const text = await request(makeUrl("/api/typ01/url/wrn_now_data_new.php", { fe: "f", tm: compact(at), disp: "0", help: "0" })).then(r => r.text());
   return parseVerifiedWarningText(text);
 }
 function crc32(buffer) {
@@ -108,13 +136,17 @@ function radarColor(value) {
   if (dbz < 60) return [224, 65, 65, 235];
   return [151, 70, 189, 245];
 }
+// HB exact native grid per API Hub: 2305 × 2881 signed 16-bit values.
+const RADAR_WIDTH = 2305, RADAR_HEIGHT = 2881;
+const RADAR_BYTES = 4 + RADAR_WIDTH * RADAR_HEIGHT * 2;
+export const RADAR_TIMEOUT_MS = 45000;
 function radarDimensions(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 4) return null;
   const candidates = [
     { width: buffer.readUInt16LE(0), height: buffer.readUInt16LE(2), littleEndian: true },
     { width: buffer.readUInt16BE(0), height: buffer.readUInt16BE(2), littleEndian: false }
   ];
-  return candidates.find(item => item.width > 10 && item.height > 10 && item.width <= 10000 && item.height <= 10000 && buffer.length >= 4 + item.width * item.height * 2) || null;
+  return candidates.find(item => item.width === RADAR_WIDTH && item.height === RADAR_HEIGHT && buffer.length === RADAR_BYTES) || null;
 }
 function radarPng(buffer) {
   const grid = radarDimensions(buffer);
@@ -136,11 +168,12 @@ function radarPng(buffer) {
   header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 6;
   return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]), pngChunk("IHDR", header), pngChunk("IDAT", deflateSync(pixels, { level: 9 })), pngChunk("IEND", Buffer.alloc(0))]);
 }
-async function radar(at) {
+export async function radar(at, {request=fetchOk, makeUrl=kmaUrl}={}) {
   const rounded = new Date(Math.floor((at.getTime() - 10 * 60 * 1000) / (5 * 60 * 1000)) * 5 * 60 * 1000);
   const observedAt = isoKst(compact(rounded));
-  const url = kmaUrl("/api/typ01/cgi-bin/url/nph-rdr_cmp1_api", { tm: compact(rounded), cmp: "HSR", qcd: "MSK", obs: "ECHO", map: "HB", disp: "B" });
-  const response = await fetchOk(url);
+  const url = makeUrl("/api/typ01/cgi-bin/url/nph-rdr_cmp1_api", { tm: compact(rounded), cmp: "HSR", qcd: "MSK", obs: "ECHO", map: "HB", disp: "B" });
+  // The ~13.3 MB body needs a distinct budget; at most two attempts as before.
+  const response = await request(url,{timeoutMs:RADAR_TIMEOUT_MS,maxBytes:RADAR_BYTES});
   const binary = Buffer.from(await response.arrayBuffer());
   const image = radarPng(binary);
   return { image, meta: {
