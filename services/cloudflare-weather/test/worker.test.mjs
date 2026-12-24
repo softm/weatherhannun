@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {handleRequest, handleScheduled, parseLocation} from "../src/index.mjs";
+import {handleRequest, handleScheduled, parseLocation, scheduledSelectionSql, scheduledSelectionParams} from "../src/index.mjs";
 import {parseOfficialWarningText, parseVerifiedWarningText, warningSnapshotFresh} from "../src/official-warnings.mjs";
 
 function fakeDb(record = null) {
@@ -208,7 +208,7 @@ test("Cron refreshes up to six active locations with concurrency capped at three
   const db = {
     prepare(sql) {
       return {bind(...params) {
-        if (sql.startsWith("SELECT id,lat")) {
+        if (sql === scheduledSelectionSql()) {
           selectParams = params;
           return {all: async () => ({results: rows})};
         }
@@ -223,7 +223,7 @@ test("Cron refreshes up to six active locations with concurrency capped at three
     inFlight--;
     return {...payload,source:{...payload.source,provider:"met-no"}};
   }});
-  assert.equal(selectParams[2], 6);
+  assert.equal(selectParams.at(-1), 6);
   assert.equal(saves, 6);
   assert.equal(maxInFlight, 3);
 });
@@ -360,4 +360,28 @@ test("integrated freshness distinguishes stale warning and old D1 fetch timestam
   const r=await request("/weatherFreshness?scope=integrated",{DB});
   const result=await r.json();
   assert.equal(r.status,503);assert.equal(result.warnings.ready,false);assert.equal(result.forecasts.domestic.reason,"cache_timestamp_stale");assert.equal(result.forecasts.global.ready,true);
+});
+
+test("Cron prioritizes only existing due probe caches, retains active window and six-slot cap",async()=>{
+  const {DatabaseSync}=await import("node:sqlite");
+  const db=new DatabaseSync(":memory:");
+  db.exec("CREATE TABLE weather_locations(id TEXT PRIMARY KEY,lat REAL,lon REAL,name TEXT,station_name TEXT,country TEXT,last_active_at_ms INTEGER,last_synced_at_ms INTEGER); CREATE TABLE weather_cache(id TEXT PRIMARY KEY,fetched_at_ms INTEGER)");
+  const t=Date.now(), add=db.prepare("INSERT INTO weather_locations VALUES (?,0,0,'','',?,?,?)"), cache=db.prepare("INSERT INTO weather_cache VALUES (?,?)");
+  for(let i=0;i<8;i++) add.run("active_"+i,"KR",t-1000,t-3600000-i);
+  add.run("inactive","GLOBAL",t-3*3600000,0);
+  add.run("kr_60_127","KR",t-3*3600000,t-20*60000);
+  add.run("global_51p51_m0p13","GLOBAL",t-5*3600000,t-40*60000);
+  cache.run("kr_60_127",t-20*60000);cache.run("global_51p51_m0p13",t-40*60000);
+  const select=(configured=true)=>db.prepare(scheduledSelectionSql()).all(...scheduledSelectionParams(t,configured));
+  let rows=select();
+  assert.equal(rows.length,6);assert.deepEqual(new Set(rows.slice(0,2).map(r=>r.id)),new Set(["kr_60_127","global_51p51_m0p13"]));
+  assert.equal(rows.filter(r=>r.id.startsWith("active_")).length,4);
+  assert.ok(select(false).every(r=>r.country==="GLOBAL"));
+  db.prepare("UPDATE weather_cache SET fetched_at_ms=? WHERE id=?").run(t,"kr_60_127");
+  db.prepare("DELETE FROM weather_cache WHERE id=?").run("global_51p51_m0p13");
+  assert.ok(select().every(r=>r.id.startsWith("active_")));
+  cache.run("global_51p51_m0p13",t-40*60000);
+  db.prepare("UPDATE weather_locations SET last_synced_at_ms=? WHERE id=?").run(t-1000,"global_51p51_m0p13");
+  assert.ok(select().every(r=>r.id.startsWith("active_")));
+  db.close();
 });
