@@ -108,7 +108,11 @@ test("radar requests exact HB binary with extended bounded body timeout",async()
   }
 });
 
-test("bounded radar body retry reports phase and never logs an authenticated URL",async()=>{
+test("bounded radar body retry reports phase and never logs an authenticated URL",async t=>{
+  // AbortSignal.timeout uses an unref timer on Node 22. Keep this synthetic
+  // stalled stream test alive until abort, as a real network socket would.
+  const keepAlive=setInterval(()=>{},1000);
+  t.after(()=>clearInterval(keepAlive));
   const {fetchOk}=await import("../scripts/sync-official-data.mjs");
   const url="https://example.invalid/radar?authKey=secret-value";
   let calls=0;
