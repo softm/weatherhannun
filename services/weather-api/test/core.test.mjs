@@ -53,3 +53,14 @@ test("HTTP 429 does not retry provider",async()=>{
   await assert.rejects(fetchJson("https://example.invalid",{attempts:2,fetchImpl:async()=>{calls++;return {ok:false,status:429};}}),/upstream_429/);
   assert.equal(calls,1);
 });
+
+test("provider retries transient 504 only; malformed JSON never retried or logged",async()=>{
+  const {fetchJson}=await import("../providers.mjs");
+  let calls=0;
+  assert.deepEqual(await fetchJson("https://example.invalid/?secret=private",{attempts:2,fetchImpl:async()=>++calls===1?new Response("",{status:504}):new Response('{"ok":true}')}),{ok:true});
+  assert.equal(calls,2);
+  calls=0;
+  await assert.rejects(fetchJson("https://example.invalid",{attempts:2,fetchImpl:async()=>{calls++;return new Response("private raw response")}}),/^Error: upstream_invalid_json$/);
+  assert.equal(calls,1);
+  await assert.rejects(fetchJson("https://example.invalid",{attempts:1,fetchImpl:async()=>{throw new Error("https://example.invalid/?serviceKey=private")}}),/^Error: upstream_network_headers$/);
+});

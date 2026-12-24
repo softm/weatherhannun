@@ -36,7 +36,8 @@ export async function fetchOk(url, {fetchImpl=fetch, pause=ms=>new Promise(r=>se
       const response = await fetchImpl(url,{headers:{"user-agent":"weatherhannun-official-sync/1.0"},signal});
       if (!response.ok) {
         const error = new Error(response.status+" "+path);
-        error.retryable = response.status >= 500;
+        error.retryable = response.status >= 500 && response.status <= 599;
+        await response.body?.cancel().catch(()=>{});
         throw error;
       }
       // Consume the body under the same timeout, including stalled partial responses.
@@ -71,6 +72,7 @@ export async function fetchOk(url, {fetchImpl=fetch, pause=ms=>new Promise(r=>se
         const reason = signal.aborted || error.name === "TimeoutError" || error.name === "AbortError" ? "network_timeout" : "network_error";
         throw new Error(error.retryable!==undefined ? error.message : reason+"_"+stage+" "+path);
       }
+      // The quota and authorization failures above never reach this branch.
       await pause(500);
     }
   }
@@ -93,12 +95,18 @@ function mergeElements(temperatureRows, rainRows) {
   const rain = new Map(rainRows.map(row => [`${row.observedAt}|${row.stationId}`, row.precipitation]));
   return temperatureRows.map(row => ({ ...row, precipitation: rain.get(`${row.observedAt}|${row.stationId}`) ?? null }));
 }
+export async function completeGroup(tasks) {
+  const results = await Promise.allSettled(tasks);
+  const failure = results.find(result => result.status === "rejected");
+  if (failure) throw failure.reason;
+  return results.map(result => result.value);
+}
 async function observations(at) {
   // kma_sfctm5 tm2 requires YYYYMMDDHHmm. Sending only YYYYMMDDHH makes the
   // service fall back to the latest observation and duplicates it as "previous".
   const tm = compact(at);
   const base = { tm2: tm, stn: "0", disp: "0", help: "0" };
-  const [ta, rn] = await Promise.all([
+  const [ta, rn] = await completeGroup([
     fetchOk(kmaUrl("/api/typ01/url/kma_sfctm5.php", { ...base, obs: "TA" })).then(r => r.text()),
     fetchOk(kmaUrl("/api/typ01/url/kma_sfctm5.php", { ...base, obs: "RN" })).then(r => r.text())
   ]);
@@ -201,7 +209,7 @@ async function airKorea() {
   const stationMap = new Map(items(stationJson).map(row => [row.stationName, { lat: number(row.dmY), lon: number(row.dmX), address: row.addr || "" }]));
   const batches = [];
   for (let i=0;i<provinces.length;i+=3) {
-    const group = await Promise.all(provinces.slice(i,i+3).map(sidoName => fetchOk(dataUrl("/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty", { numOfRows: "1000", pageNo: "1", sidoName, ver: "1.3" })).then(r => r.json()).then(items)));
+    const group = await completeGroup(provinces.slice(i,i+3).map(sidoName => fetchOk(dataUrl("/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty", { numOfRows: "1000", pageNo: "1", sidoName, ver: "1.3" })).then(r => r.json()).then(items)));
     if (group.some(rows=>!rows.length)) throw new Error("airkorea_incomplete_province");
     batches.push(...group);
   }
@@ -222,7 +230,7 @@ export async function refreshSnapshot({directory=outputDir, now=new Date(), base
   const previousAt = new Date(currentAt.getTime()-86400000);
   const jobs = collectors || {
     observations: async () => {
-      const [current,previous] = await Promise.all([observations(currentAt),observations(previousAt)]);
+      const [current,previous] = await completeGroup([observations(currentAt),observations(previousAt)]);
       return {current,previous};
     },
     warnings: () => warnings(now), radar: () => radar(now), airKorea
@@ -253,7 +261,7 @@ export async function refreshSnapshot({directory=outputDir, now=new Date(), base
     }
     if (accepted) {changed++;feed.sections[name]={state:"ready",updatedAt:now.toISOString()};}
     else {
-      const reason = result.status==="rejected" ? String(result.reason?.message||"provider_error").replace(/https?:\/\/\S+/g,"[redacted]").slice(0,120) : "invalid_or_older_data";
+      const reason = result.status==="rejected" ? String(result.reason?.message||"provider_error").replace(/https?:\/\/\S+/g,"[redacted]").replace(/(?:authKey|serviceKey)=[^\s&]+/gi,"credential=[redacted]").slice(0,120) : "invalid_or_older_data";
       feed.sections[name]={...feed.sections[name],state:"retained",lastFailureAt:now.toISOString(),reason};
       console.warn("official_section_retained",name,reason);
     }
