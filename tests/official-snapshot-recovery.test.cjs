@@ -184,3 +184,14 @@ test("Worker and static warning paths normalize the same complete JSON; fail clo
   assert.equal(result.kma.warnings.length,1);
   assert.equal(writes,1);
 });
+
+
+test("authenticated JSON public severity labels normalize exactly to existing warning codes",async()=>{
+  const {parseVerifiedWarningJson}=await import("../services/cloudflare-weather/src/official-warnings.mjs");
+  const row={REG_UP:"11",REG_UP_KO:"서울특별시",REG_ID:"L101",REG_KO:"서울",TM_FC:"202612240900",TM_EF:"202612241000",WRN:"풍랑",LVL:"예비",CMD:"발표"};
+  const result=parseVerifiedWarningJson(JSON.stringify([row,{...row,WRN:"강풍",LVL:"주의"},{...row,WRN:"호우",LVL:"경보",CMD:"해제"},{...row,WRN:"대설",LVL:"주의보",CMD:"변경해제"}]));
+  assert.deepEqual(result.map(r=>[r.warningCode,r.level,r.command]),[["V","1","1"],["W","2","1"],["R","3","3"],["S","2","7"]]);
+  for(const bad of [{...row,WRN:"미확인"},{...row,LVL:"주의 가능성"},{...row,CMD:"미확인"},{...row,REG_ID:""}]){
+    assert.throws(()=>parseVerifiedWarningJson(JSON.stringify([row,bad])),/malformed_row/);
+  }
+});

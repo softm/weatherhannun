@@ -79,6 +79,11 @@ export function parseVerifiedWarningText(text) {
 // A complete JSON array is the verified transport envelope; every row must
 // contain the documented fields and pass the same semantic checks as CSV.
 const WARNING_JSON_FIELDS = ["REG_UP","REG_UP_KO","REG_ID","REG_KO","TM_FC","TM_EF","WRN","LVL","CMD"];
+// JSON uses Korean labels (observed 풍랑/강풍, 예비/주의, 발표).
+// Also accept documented coded values, preserving the existing client contract.
+const WARNING_KIND = new Map(Object.entries({"강풍":"W","호우":"R","한파":"C","건조":"D","폭풍해일":"O","지진해일":"N","풍랑":"V","태풍":"T","대설":"S","황사":"Y","폭염":"H","안개":"F"}));
+const WARNING_LEVEL = new Map(Object.entries({"예비":"1","예비특보":"1","주의":"2","주의보":"2","경보":"3"}));
+const WARNING_COMMAND = new Map(Object.entries({"발표":"1","대치":"2","해제":"3","대치해제":"4","연장":"5","변경":"6","변경해제":"7"}));
 export function parseVerifiedWarningJson(text) {
   const invalid = reason => { throw new Error("invalid_official_warning_response:"+reason); };
   const raw = String(text || "").replace(/^\uFEFF/,"").trim();
@@ -88,7 +93,11 @@ export function parseVerifiedWarningJson(text) {
   if (!Array.isArray(value)) return invalid("invalid_json_shape");
   const rows = value.map(item=>{
     if (!item || typeof item !== "object" || Array.isArray(item) || !WARNING_JSON_FIELDS.every(key=>Object.hasOwn(item,key) && typeof item[key]==="string")) return null;
-    return warningPart(WARNING_JSON_FIELDS.map(key=>item[key].trim()));
+    const part = WARNING_JSON_FIELDS.map(key=>item[key].trim());
+    part[6] = WARNING_KIND.get(part[6]) ?? part[6];
+    part[7] = WARNING_LEVEL.get(part[7]) ?? part[7];
+    part[8] = WARNING_COMMAND.get(part[8]) ?? part[8];
+    return warningPart(part);
   });
   if (!rows.every(Boolean)) return invalid("malformed_row");
   // Only a syntactically complete, explicit [] is verified no-warning data.
