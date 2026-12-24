@@ -4,6 +4,12 @@ on:
     branches: [main]
     paths:
       - 'services/cloudflare-weather/**'
+      - 'services/weather-api/**'
+      - '.github/workflows/deploy-cloudflare-weather.yml'
+  pull_request:
+    paths:
+      - 'services/cloudflare-weather/**'
+      - 'services/weather-api/**'
       - '.github/workflows/deploy-cloudflare-weather.yml'
   workflow_dispatch:
     inputs:
@@ -20,7 +26,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: weatherhannun-cloudflare-production
+  group: weatherhannun-cloudflare-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'production' }}
   cancel-in-progress: false
 jobs:
   verify:
@@ -46,6 +52,7 @@ jobs:
           node --check scripts/smoke-remote.mjs
           node --check scripts/audit-api-usage.mjs
           npm test
+          node --test ../weather-api/test/*.test.mjs
       - name: Inventory all weather app network call sites
         run: node scripts/audit-api-usage.mjs
       - name: Upload API inventory report

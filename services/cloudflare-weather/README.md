@@ -106,3 +106,12 @@ Rate Limiting Binding은 IP 기준 분당 240회로 설정(Cloudflare 위치별 
 `wrangler.kv.template.toml`, `scripts/deploy-git.mjs`, `src/kv-backend.mjs`은
 초기 KV 실험 구현으로 보존합니다. **현재 권장·기본 CI/CD는 D1 기반 Wrangler 배포**이며,
 KV 플랜용 Build 연동을 운영 전환의 근거로 사용하지 않습니다.
+
+
+### P1 collection recovery and freshness
+
+- `/weatherHealth` is connectivity/configuration only. `/weatherFreshness` reads the Seoul and London D1 keys without upstream calls; it returns 503 for missing, expired, invalid or stale forecasts. It is a representative check, not evidence that every location is fresh.
+- Fresh writes require the expected provider, actual issuance/fetch time, and an unexpired hourly horizon. Failed refreshes keep last-good D1 records; the frontend still limits stale display. The new public origin `https://weather.softm.net` is explicitly allowed.
+- Cron remains at 10 minutes; its batch is constrained to six locations, concurrency three, one attempt per provider call. Interactive model requests have two bounded attempts for transient network/5xx only; 429 and auth errors do not retry. Attempt leases prevent duplicate updates and rotate failed locations. No data deletion or migration.
+- The Pages job restores the last successfully deployed official snapshot from Actions cache or the public domain, then refreshes the four independent sections. Unavailable sections retain their original timestamps; warnings never inherit a new timestamp from a different section. A missing baseline plus incomplete collection blocks deployment. A degraded scheduled collection reports failure after preserving or publishing validated retained sections. The PR workflow runs only local/dry-run verification.
+- The current production Worker log and authenticated upstream responses must still be checked before declaring recovery. These changes address reproduced code paths, not proof of the current external provider outage's root cause.

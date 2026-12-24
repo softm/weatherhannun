@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {handleRequest, handleScheduled, parseLocation} from "../src/index.mjs";
-import {parseOfficialWarningText, warningSnapshotFresh} from "../src/official-warnings.mjs";
+import {parseOfficialWarningText, parseVerifiedWarningText, warningSnapshotFresh} from "../src/official-warnings.mjs";
 
 function fakeDb(record = null) {
   const writes = [];
@@ -19,14 +19,15 @@ function fakeDb(record = null) {
     }
   };
 }
+const now = Date.now();
 const payload = {
   contractVersion: "weatherhannun.v2",
   location: {lat: 37.5665, lon: 126.978, name: "서울", timezone: "Asia/Seoul"},
-  current: {time: "2026-11-11T12:00:00+09:00", temperature: 13},
-  hourly: [{time: "2026-11-11T12:00:00+09:00", temperature: 13}],
-  daily: [{date: "2026-11-11", temperatureMax: 16, temperatureMin: 5}],
+  current: {time: new Date(now+3600000).toISOString(), temperature: 13},
+  hourly: [{time: new Date(now+3600000).toISOString(), temperature: 13}],
+  daily: [{date: new Date(now).toISOString().slice(0,10), temperatureMax: 16, temperatureMin: 5}],
   airQuality: null, alerts: [], officialForecast: null, comparison: null,
-  source: {provider: "kma", fetchedAt: new Date().toISOString()}, stale: false
+  source: {provider: "kma", issuedAt:new Date(now-3600000).toISOString(), fetchedAt: new Date().toISOString()}, stale: false
 };
 const warningSnapshot = generatedAt => ({
   schemaVersion: 1, status: "ready", generatedAt,
@@ -198,8 +199,8 @@ test("Cron refreshes official warnings even when no forecast locations are activ
   assert.equal(db.writes.length, 1);
   assert.match(db.writes[0].sql, /INSERT INTO weather_cache/);
 });
-test("Cron refreshes up to 18 active locations with concurrency capped at three", async () => {
-  const rows = Array.from({length: 18}, (_, index) => ({
+test("Cron refreshes up to six active locations with concurrency capped at three", async () => {
+  const rows = Array.from({length: 6}, (_, index) => ({
     id: `global_${index}`, lat: 35 + index / 100, lon: 127 + index / 100,
     name: `city-${index}`, station_name: "", country: "GLOBAL"
   }));
@@ -211,7 +212,7 @@ test("Cron refreshes up to 18 active locations with concurrency capped at three"
           selectParams = params;
           return {all: async () => ({results: rows})};
         }
-        return {sql, params};
+        return {sql, params, run:async()=>({meta:{changes:1}})};
       }};
     },
     batch: async () => {saves++; return [{success: true}];}
@@ -220,10 +221,10 @@ test("Cron refreshes up to 18 active locations with concurrency capped at three"
     inFlight++;maxInFlight=Math.max(maxInFlight,inFlight);
     await Promise.resolve();
     inFlight--;
-    return payload;
+    return {...payload,source:{...payload.source,provider:"met-no"}};
   }});
-  assert.equal(selectParams[2], 18);
-  assert.equal(saves, 18);
+  assert.equal(selectParams[2], 6);
+  assert.equal(saves, 6);
   assert.equal(maxInFlight, 3);
 });
 
@@ -298,4 +299,41 @@ test("Cloudflare native rate limiting returns 429 before provider calls", async 
   assert.equal(res.status, 429);
   assert.equal((await res.json()).error, "rate_limited");
   assert.equal(providerCalled, false);
+});
+
+test("production weather domain is allowed without opening other origins",async()=>{
+  const r=await request("/weatherHealth",{DB:fakeDb().DB},{},{},{origin:"https://weather.softm.net"});
+  assert.equal(r.status,200);assert.equal(r.headers.get("Access-Control-Allow-Origin"),"https://weather.softm.net");
+});
+test("read-only freshness rejects expired model even with healthy D1",async()=>{
+  const old={...payload,source:{...payload.source,fetchedAt:new Date(now-4*86400000).toISOString()}};
+  const db=fakeDb({payload:JSON.stringify(old),fetched_at_ms:Date.now()});
+  const r=await request("/weatherFreshness",{DB:db.DB});
+  assert.equal(r.status,503);assert.equal((await r.json()).forecasts.domestic.reason,"fetch_time_stale");assert.equal(db.writes.length,0);
+});
+test("old upstream model cannot overwrite D1 cache on refresh",async()=>{
+  const record={payload:JSON.stringify(payload),fetched_at_ms:now-720000,last_active_at_ms:now};
+  const jobs=[];let writes=0;
+  const DB={prepare:()=>({bind:()=>({first:async()=>record,run:async()=>({meta:{changes:1}})})}),batch:async()=>{writes++;}};
+  const expired={...payload,hourly:[{time:new Date(now-1000).toISOString(),temperature:10}]};
+  const r=await request("/weatherApi?lat=37.5665&lon=126.978",{DB},{waitUntil:p=>jobs.push(p)},{collect:async()=>expired});
+  assert.equal(r.status,200);await Promise.all(jobs);assert.equal(writes,0);
+});
+test("warning error HTML and malformed rows never become no-warning success",()=>{
+  assert.throws(()=>parseVerifiedWarningText("<html>504</html>"),/invalid_official/);
+  assert.throws(()=>parseVerifiedWarningText("# error"),/invalid_official/);
+  assert.throws(()=>parseVerifiedWarningText("#START7777\ninvalid\n#END7777"),/invalid_official/);
+  assert.deepEqual(parseVerifiedWarningText("#START7777\n#END7777"),[]);
+});
+test("freshness health returns 200 only for fresh KMA and MET forecasts",async()=>{
+  const DB={prepare:()=>({bind:key=>({first:async()=>({payload:JSON.stringify(key.startsWith("kr_")?payload:{...payload,source:{...payload.source,provider:"met-no"}}),fetched_at_ms:now})})})};
+  const r=await request("/weatherFreshness",{DB});
+  assert.equal(r.status,200);
+  const result=await r.json();assert.equal(result.forecasts.domestic.ready,true);assert.equal(result.forecasts.global.ready,true);
+});
+test("freshly fetched but expired issuance or horizon is not fresh",async()=>{
+  const {forecastFreshness}=await import("../src/forecast-freshness.mjs");
+  const oldIssue={...payload,source:{...payload.source,issuedAt:new Date(now-24*3600000).toISOString()}};
+  assert.equal(forecastFreshness(oldIssue,"KR",now).reason,"issue_time_stale");
+  assert.equal(forecastFreshness({...payload,hourly:[{time:new Date(now-1000).toISOString(),temperature:10}]},"KR",now).reason,"forecast_horizon_expired");
 });

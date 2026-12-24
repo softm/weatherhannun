@@ -33,3 +33,23 @@ test("domestic cache identity follows the KMA grid while overseas keeps rounded 
   assert.equal(locationDocumentId({lat: 37.5659, lon: 126.9775}), "kr_60_127");
   assert.match(locationDocumentId({lat: 51.5074, lon: -0.1278}), /^global_/);
 });
+
+test("KMA optional application errors do not discard a valid village model or invent observations",async()=>{
+  const {collectKma}=await import("../providers.mjs");
+  const now=new Date("2026-12-24T01:00:00Z"), base=kmaBase("village",now);
+  const fetchImpl=async url=>{
+    const operation=new URL(url).pathname.split("/").at(-1);
+    if(operation!=="getVilageFcst")return {ok:true,json:async()=>({response:{header:{resultCode:"03"}}})};
+    return {ok:true,json:async()=>({response:{header:{resultCode:"00"},body:{items:{item:[
+      {...base,fcstDate:"20261224",fcstTime:"1100",category:"TMP",fcstValue:"8"}
+    ]}}}})};
+  };
+  const payload=await collectKma({lat:37.5665,lon:126.978},"test",{now,fetchImpl,attempts:1});
+  assert.equal(payload.hourly.length,1);assert.equal(payload.source.partial,true);assert.equal(payload.source.observedAt,null);
+  assert.equal(payload.hourly[0].precipitation,null);
+});
+test("HTTP 429 does not retry provider",async()=>{
+  const {fetchJson}=await import("../providers.mjs");let calls=0;
+  await assert.rejects(fetchJson("https://example.invalid",{attempts:2,fetchImpl:async()=>{calls++;return {ok:false,status:429};}}),/upstream_429/);
+  assert.equal(calls,1);
+});

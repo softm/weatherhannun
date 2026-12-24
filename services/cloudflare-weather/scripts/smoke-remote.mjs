@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {forecastFreshness} from "../src/forecast-freshness.mjs";
 import {writeFileSync,appendFileSync} from "node:fs";
 const origin = process.argv[2] || "";
 if (!/^https:\/\/[a-z0-9.-]+\.workers\.dev$/i.test(origin)) {
@@ -16,7 +17,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function probe(path, attempts = 1) {
   let last;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const response = await fetch(origin+path,{headers:{Origin:"https://softm.github.io"},signal:AbortSignal.timeout(15000)});
+    const response = await fetch(origin+path,{headers:{Origin:"https://weather.softm.net"},signal:AbortSignal.timeout(15000)});
     const body = await response.json().catch(()=>({}));
     last = {response, body};
     if (![404, 502, 503].includes(response.status) || attempt === attempts - 1) return last;
@@ -29,7 +30,7 @@ let healthOk=false, globalOk=false, domesticOk=false, officialWarningsOk=false;
 for(const [name,path] of paths){
  try {
   const checked=await probe(path,name==="official-warnings"?6:1),r=checked.response,body=checked.body;
-  const cors=r.headers.get("access-control-allow-origin")==="https://softm.github.io";
+  const cors=r.headers.get("access-control-allow-origin")==="https://weather.softm.net";
   let ok=false, note="";
   if(name==="health"){ok=r.status===200 && body.ok===true && body.database==="d1";healthOk=ok;}
   if(name==="invalid-coordinates")ok=r.status===400 && body.error==="invalid_coordinates";
@@ -42,14 +43,14 @@ for(const [name,path] of paths){
   }
   if(name==="global-met-norway"){
     ok=r.status===200 && body.contractVersion==="weatherhannun.v2"
-      && body.source?.provider==="met-no" && body.hourly?.length>0;
+      && body.stale!==true && body.cache?.fallback!==true && forecastFreshness(body,"GLOBAL",Date.now(),30*60_000).ready;
     globalOk=ok;
   }
   if(name==="domestic-kma"){
     domesticOk=r.status===200 && body.contractVersion==="weatherhannun.v2"
-      && body.source?.provider==="kma" && body.hourly?.length>0;
+      && body.stale!==true && body.cache?.fallback!==true && forecastFreshness(body,"KR",Date.now(),10*60_000).ready;
     ok=domesticOk || (r.status===503 && body.error==="domestic_provider_not_configured");
-    note=domesticOk?"official KMA live":"KMA secret absent or unconfigured";
+    note=domesticOk?"official KMA live":"KMA unavailable, stale or unconfigured";
   }
   results.push({name,status:r.status,ok:ok&&cors,note:cors?note:"missing CORS"});
  }catch(e){results.push({name,status:"network-error",ok:false,note:String(e.message).slice(0,120)});}
@@ -68,4 +69,4 @@ if(process.env.GITHUB_STEP_SUMMARY){
     "\n### Weather Worker real HTTP smoke tests\n| Route | HTTP | Valid | Detail |\n|---|---|---|---|\n"+
     lines.join("\n")+"\n\nProduction cutover ready: **"+(status.productionCutoverReady?"YES":"NO")+"**\n");
 }
-if(!status.stagingReady)process.exitCode=1;
+if(!status.productionCutoverReady)process.exitCode=1;

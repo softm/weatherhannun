@@ -1,3 +1,4 @@
+import {forecastFreshness,requireFreshForecast} from "./forecast-freshness.mjs";
 // Workers KV fallback for read-heavy, free-tier weather caching.
 // D1 remains the preferred backend when an explicit D1 binding exists.
 const keyFor = entry => "weatherhannun:v2:" + entry.key;
@@ -14,6 +15,7 @@ function display(payload, entry, stale, cache) {
 
 async function store(env, entry, payload, timestamp) {
   // Keep the last good forecast for 48 hours; an error never overwrites it.
+  requireFreshForecast(payload,entry.country,timestamp);
   await env.CACHE.put(keyFor(entry), JSON.stringify({payload, fetchedAtMs: timestamp}), {
     expirationTtl: retentionSeconds,
   });
@@ -37,7 +39,7 @@ export async function serveKvWeather({entry, env, ctx, origin, reply, collect, f
   const now = Date.now();
   const validCached = cached?.payload && typeof cached.fetchedAtMs === "number";
   if (validCached) {
-    const stale = now - cached.fetchedAtMs > freshnessMs;
+    const stale = now - cached.fetchedAtMs > freshnessMs || !forecastFreshness(cached.payload,entry.country,now,freshnessMs).ready;
     if (stale && ctx?.waitUntil) {
       // On stale data, refresh asynchronously without delaying the UI.
       ctx.waitUntil(fetchAndStore(entry, env, collect).catch(e =>
@@ -48,7 +50,7 @@ export async function serveKvWeather({entry, env, ctx, origin, reply, collect, f
     }), 200, origin, env, stale ? "no-store" : "public, max-age=60, s-maxage=60");
   }
   try {
-    const payload = await collect(entry, env);
+    const payload = requireFreshForecast(await collect(entry, env),entry.country);
     try {await store(env, entry, payload, now);}
     catch (e) {console.warn("weather_kv_write_failed", String(e?.message || e));}
     return reply(display(payload, entry, false, {hit: false, fallback: false}), 200,

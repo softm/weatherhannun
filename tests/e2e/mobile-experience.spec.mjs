@@ -218,7 +218,7 @@ test('expired local forecast is hidden when common API is unavailable',async({pa
  await expect(page.locator('#dataFooterStatus')).toHaveText('예보 연결 실패');
 });
 
-test('stale server cache cannot appear as live current weather',async({page})=>{
+test('recent stale server cache is explicitly labelled, never live current weather',async({page})=>{
  const now=new Date(forecast.current.time+'+09:00');
  await page.clock.setFixedTime(now);
  await page.addInitScript(()=>{
@@ -229,6 +229,27 @@ test('stale server cache cannot appear as live current weather',async({page})=>{
   const response=canonical(structuredClone(forecast));
   response.stale=true;
   response.cache={hit:true,fallback:true};
+  response.source.fetchedAt=new Date(now.getTime()-2*60*60*1000).toISOString();
+  return route.fulfill({json:response});
+ });
+ await page.goto('/');
+ await expect(page.locator('#updatedBadge')).toHaveText(/^저장 예보/,{timeout:15000});
+ await expect(page.locator('#currentTemp')).not.toHaveText('--');
+ await expect(page.locator('#dataFooterStatus')).toContainText('저장 예보');
+});
+
+test('four-day-old stale server cache is rejected rather than shown as weather',async({page})=>{
+ const now=new Date(forecast.current.time+'+09:00');
+ await page.clock.setFixedTime(now);
+ await page.addInitScript(()=>{
+  localStorage.setItem('weatherhannun_geo_intro_v1','done');
+  localStorage.setItem('weatherhannun_location',JSON.stringify({name:'서울',lat:37.5665,lon:126.978,source:'manual'}));
+ });
+ await page.route('**/weatherApi?**',route=>{
+  const response=canonical(structuredClone(forecast));
+  response.stale=true;
+  response.cache={hit:true,fallback:true};
+  response.source.fetchedAt=new Date(now.getTime()-4*24*60*60*1000).toISOString();
   return route.fulfill({json:response});
  });
  await page.goto('/');

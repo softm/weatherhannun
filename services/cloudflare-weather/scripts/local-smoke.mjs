@@ -22,6 +22,8 @@ try{
   await delay(500);
  }
  if(!ready)throw Error("D1 local health check failed: "+log.slice(-1000));
+ const freshness=await probe("/weatherFreshness");
+ if(freshness.status!==503||freshness.body.ok!==false)throw Error("Empty D1 cannot pass freshness check");
  const invalid=await probe("/weatherApi?lat=nope&lon=127");
  if(invalid.status!==400||invalid.body.error!=="invalid_coordinates")throw Error("Coordinates contract failed");
  const official=await probe("/officialWarnings");
