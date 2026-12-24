@@ -39,20 +39,34 @@ jobs:
           };
           const kst=at=>new Date(at.getTime()+9*3600000).toISOString().replace(/\D/g,'').slice(0,12);
           let failed=false;
-          for (const [label,tm] of [['historical','202612241239'],['current',kst(new Date())]]) {
+          for (const disp of ['0','1']) {
             try {
               const u=new URL('https://apihub.kma.go.kr/api/typ01/url/wrn_now_data_new.php');
-              for(const [k,v] of Object.entries({fe:'f',tm,disp:'0',help:'0',authKey:key}))u.searchParams.set(k,v);
+              for(const [k,v] of Object.entries({fe:'f',tm:kst(new Date()),disp,help:'0',authKey:key}))u.searchParams.set(k,v);
               const res=await fetch(u,{redirect:'error',signal:AbortSignal.timeout(15000),headers:{'user-agent':'weatherhannun-official-sync/1.0'}});
               const reader=res.body?.getReader(),chunks=[];let bytes=0;
               if(reader)try{while(true){const {value,done}=await reader.read();if(done)break;bytes+=value.length;if(bytes>524288){await reader.cancel();throw Error('oversize');}chunks.push(value);}}finally{reader.releaseLock();}
               const raw=Buffer.concat(chunks).toString('utf8');const lines=raw.replace(/^\uFEFF/,'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
-              const kinds=lines.map(classify),counts={};for(const k of kinds)counts[k]=(counts[k]||0)+1;
-              let parsed='rejected',rowCount=null;
-              if(res.ok)try{rowCount=parseVerifiedWarningText(raw).length;parsed='accepted';}catch(e){parsed=/^invalid_official_warning_response:(provider_error_body|incomplete_frame|malformed_row|unverified_empty)$/.test(e.message)?e.message:'rejected_other';}
-              console.log(JSON.stringify({label,http:res.status,bytes,lines:lines.length,kindCounts:counts,firstKinds:kinds.slice(0,12),lastKinds:kinds.slice(-12),markerPositions:kinds.flatMap((k,i)=>/^(start_|end_)/.test(k)?[{kind:k,index:i}]:[]).slice(0,12),parsed,rowCount}));
-              if(!res.ok||parsed!=='accepted')failed=true;
-            }catch{console.log(JSON.stringify({label,probe:'network_or_size_error'}));failed=true;}
+              if(disp==='0'){
+                const kinds=lines.map(classify);
+                const comments=lines.filter(l=>l.startsWith('#')&&!/^#START7777$/.test(l));
+                const data=lines.filter(l=>!l.startsWith('#')&&classify(l)!=='column_header');
+                const counts={};for(const l of data){const n=l.split(',').length;counts[n]=(counts[n]||0)+1;}
+                const declared=comments.flatMap(l=>{const m=l.match(/(?:total(?:count)?|row(?:count)?|count|자료\s*수|건수|개수)\s*[:=]\s*(\d+)/i);return m?[Number(m[1])]:[];});
+                console.log(JSON.stringify({disp,http:res.status,bytes,lines:lines.length,contentLengthPresent:res.headers.has('content-length'),endsWithNewline:/\r?\n$/.test(raw),firstKinds:kinds.slice(0,22),lastKinds:kinds.slice(-5),dataCount:data.length,fieldCounts:counts,declaredCounts:declared,headerAfterStart:kinds.indexOf('column_header')>kinds.indexOf('start_exact')}));
+              }else{
+                let obj;try{obj=JSON.parse(raw);}catch{console.log(JSON.stringify({disp,http:res.status,bytes,validJson:false,firstKinds:lines.map(classify).slice(0,6)}));failed=true;continue;}
+                const known=/^(?:response|header|body|items|item|data|result|resultCode|resultMsg|totalCount|count|size|status|message|REG_UP|REG_UP_KO|REG_ID|REG_KO|TM_FC|TM_EF|WRN|LVL|CMD|reg_up|reg_up_ko|reg_id|reg_ko|tm_fc|tm_ef|wrn|lvl|cmd|regUp|regUpKo|regId|regKo|tmFc|tmEf|wrn|lvl|cmd|list|records|warnings|success)$/i;
+                const shape=(v,depth=0)=>{
+                  if(depth>5)return typeof v;
+                  if(Array.isArray(v))return {type:'array',length:v.length,first:v.length?shape(v[0],depth+1):null};
+                  if(v&&typeof v==='object'){let o={},unknown=0;for(const [k,val] of Object.entries(v)){if(known.test(k))o[k]=shape(val,depth+1);else unknown++;}return {type:'object',keys:o,unknown};}
+                  return {type:typeof v};
+                };
+                console.log(JSON.stringify({disp,http:res.status,bytes,validJson:true,shape:shape(obj)}));
+              }
+              if(!res.ok)failed=true;
+            }catch{console.log(JSON.stringify({disp,probe:'network_or_size_error'}));failed=true;}
           }
           if(failed)process.exitCode=1;
           NODE
