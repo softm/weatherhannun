@@ -1,7 +1,8 @@
 "use strict";
-const CACHE="weatherhannun-shell-v117-desktop-nav";
+const CACHE="weatherhannun-shell-v117-desktop-nav-share046";
 const BASE=self.registration.scope;
 const SHELL=[
+  "./link-actions-0.4.46.js",
   "./hourly-explorer-core.js?v=2","./hourly-explorer.js?v=3","./mobile-experience.css?v=5",
   "./national-weather-core.js?v=2",
   "./activity-interests-core.js?v=1",
