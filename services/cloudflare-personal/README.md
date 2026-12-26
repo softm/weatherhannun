@@ -19,3 +19,5 @@
 5. 배포 및 운영 검증
 
 **주의:** 이 커밋은 스키마와 분리 원칙을 추가하는 단계이며 D1 생성이나 운영 동기화가 완료되었다는 의미가 아니다.
+
+운영 Origin은 `https://weather.softm.net`과 기존 `https://softm.github.io`를 허용한다. CORS와 별도로 공통 계정 Worker의 날씨한눈 전용 세션 검증에 요청 Origin과 bearer를 그대로 전달하고, 검증된 UID로만 개인화 D1에 접근한다.

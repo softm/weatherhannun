@@ -1,4 +1,4 @@
-const allowedOrigins=new Set(['https://softm.github.io','http://localhost:8080','http://127.0.0.1:8080']);
+const allowedOrigins=new Set(['https://softm.github.io','https://weather.softm.net','http://localhost:8080','http://127.0.0.1:8080']);
 const accountUrl='https://softm-hannun-account.softm.workers.dev/api/apps/weatherhannun/session';
 const idPattern=/^[A-Za-z0-9_-]{1,80}$/;
 function json(data,status=200,origin=''){

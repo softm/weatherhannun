@@ -4,7 +4,7 @@ compatibility_date = "2026-11-01"
 workers_dev = true
 
 [vars]
-ALLOWED_ORIGINS = "https://softm.github.io"
+ALLOWED_ORIGINS = "https://softm.github.io,https://weather.softm.net"
 
 [[d1_databases]]
 binding = "PERSONAL_DB"

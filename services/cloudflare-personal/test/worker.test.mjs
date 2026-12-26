@@ -46,3 +46,30 @@ test('health unavailable without dedicated D1',async()=>{
  const res=await handleRequest(new Request('https://example.com/health'),{});
  assert.equal(res.status,503);
 });
+
+test('new and legacy origins allow CORS and verify scoped identity',async()=>{
+ for(const origin of ['https://weather.softm.net','https://softm.github.io']){
+  const headers={Origin:origin,Authorization:'Bearer '+token};
+  const preflight=await handleRequest(new Request('https://example.com/api/personal/preferences',{method:'OPTIONS',headers}),{});
+  assert.equal(preflight.status,204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'),origin);
+  const db={prepare:()=>({bind:(uid)=>{assert.equal(uid,'verified-user');return {first:async()=>null,run:async()=>({}),all:async()=>({results:[]})};}})};
+  const account={fetch:async(url,options)=>{
+   assert.equal(new URL(url).pathname,'/api/apps/weatherhannun/session');
+   assert.equal(options.headers.Origin,origin);
+   return new Response(JSON.stringify({uid:'verified-user',site:'weatherhannun'}),{status:200});
+  }};
+  for(const path of ['/api/personal/preferences','/api/personal/places']){
+   const res=await handleRequest(new Request('https://example.com'+path,{headers}),{PERSONAL_DB:db,ACCOUNT:account});
+   assert.equal(res.status,200);
+   assert.equal(res.headers.get('Access-Control-Allow-Origin'),origin);
+  }
+  const unauthorized=await handleRequest(new Request('https://example.com/api/personal/preferences',{headers:{Origin:origin}}),{PERSONAL_DB:db,ACCOUNT:account});
+  assert.equal(unauthorized.status,401);
+  const otherSite=await handleRequest(new Request('https://example.com/api/personal/preferences',{headers}),{PERSONAL_DB:db},{fetch:async()=>new Response(JSON.stringify({uid:'verified-user',site:'juyuhannun'}),{status:200})});
+  assert.equal(otherSite.status,401);
+ }
+ const res=await handleRequest(new Request('https://example.com/api/personal/preferences',{method:'OPTIONS',headers:{Origin:'https://weather.softm.net.evil.example'}}),{});
+ assert.equal(res.status,403);
+ assert.equal(res.headers.get('Access-Control-Allow-Origin'),null);
+});
