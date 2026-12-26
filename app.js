@@ -646,9 +646,7 @@
   function share(){
     var url=new URL(location.href);url.searchParams.set("lat",String(STATE.loc.lat));url.searchParams.set("lon",String(STATE.loc.lon));url.searchParams.set("name",STATE.loc.name);
     var data={title:"날씨한눈",text:STATE.loc.name+"의 날씨 확인",url:url.href};
-    if(navigator.share){navigator.share(data).catch(function(){});}
-    else if(navigator.clipboard){navigator.clipboard.writeText(url.href).then(function(){toast("지역 공유 링크를 복사했습니다.");}).catch(function(){toast("링크 복사에 실패했습니다.");});}
-    else toast("주소창 URL을 복사해 주세요.");
+    import("./link-actions-0.4.46.js").then(({openLinkActions})=>openLinkActions(document,data)).catch(()=>toast("공유 창을 열지 못했습니다."));
   }
   function init() {
     text("todayDate",new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",year:"numeric",month:"long",day:"numeric",weekday:"long"}).format(new Date()));
