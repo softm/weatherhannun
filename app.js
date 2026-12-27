@@ -461,6 +461,7 @@
     if(!window.L){getMapElement().innerHTML='<div class="map-fallback">지도를 불러올 수 없습니다. 아래 도시별 카드에서는 날씨를 확인할 수 있습니다.</div>';return false;}
     getMapElement().innerHTML="";
     STATE.map=L.map("map",{zoomControl:true,scrollWheelZoom:false,preferCanvas:true}).setView([36.1,127.8],7);
+    for(const event of ["pointerdown","wheel"])$("map").addEventListener(event,cancelCityFit,{passive:true});
     STATE.tileLayer=L.tileLayer("https://tile.openstreetmap.de/{z}/{x}/{y}.png",{maxZoom:17,keepBuffer:4,updateWhenIdle:false,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(STATE.map);
     if("ResizeObserver" in window){
       STATE.mapObserver=new ResizeObserver(function(){refreshMapLayout(false);});
@@ -493,14 +494,28 @@
     if(STATE.mapMetric==="wind")return {value:num(city.gust)+"km/h",tone:city.gust>=35?"wind":"calm"};
     return {value:num(city.temp)+"°",tone:"temperature"};
   }
+  let cityFit,fitRevision=0;
+  function cancelCityFit(){fitRevision++;cityFit?.cancel();}
+  async function fitCities(){
+    cancelCityFit();
+    const revision=fitRevision;
+    if(!STATE.map||!STATE.cityData?.length)return;
+    const {createResultFit}=await import('./explore-0.4.47.js');
+    if(revision!==fitRevision)return;
+    cityFit??=createResultFit($('map'),({center,zoom})=>{
+      STATE.map.setView([center.lat,center.lng],zoom,{animate:false});
+    },{maxZoom:11});
+    cityFit.request(STATE.cityData.map(city=>({lat:city.lat,lng:city.lon})));
+  }
   function selectMapMetric(metric){
     if(!["temperature","rain","wind"].includes(metric))return;STATE.mapMetric=metric;
     document.querySelectorAll("[data-map-metric]").forEach(function(button){var active=button.dataset.mapMetric===metric;button.classList.toggle("active",active);button.setAttribute("aria-pressed",active?"true":"false");});
     text("mapMetricTitle",metric==="rain"?"전국 강수 신호":metric==="wind"?"전국 돌풍 비교":"전국 기온 비교");
     text("mapHint",metric==="rain"?"현재 강수량을 비교합니다. 0mm는 현재 비 신호가 없다는 뜻입니다.":metric==="wind"?"돌풍 35km/h 이상 지역을 강조합니다.":"같은 시각의 기온 차이를 비교합니다.");
-    updateMapMarkers();
+    updateMapMarkers();fitCities().catch(()=>{});
   }
   function chooseCity(i){
+    cancelCityFit();
     var city=STATE.cityData&&STATE.cityData[i];if(!city)return;
     setMapFocus(false);applyLocation(city,false,true);setView("today");toast(city.name+"의 날씨를 불러옵니다.");
   }
@@ -728,7 +743,7 @@
     $("mapCollapse").addEventListener("click",function(){$("mapExtra").hidden=true;$("mapTools").setAttribute("aria-expanded","false");});
     $("mapFocus").addEventListener("click",function(){setMapFocus(!$("mapShell").classList.contains("focus-mode"));});
     $("mapClose").addEventListener("click",function(){setMapFocus(false);});
-    $("mapReset").addEventListener("click",function(){if(STATE.map)STATE.map.setView([36.1,127.8],7);});
+    $("mapReset").addEventListener("click",function(){if(STATE.cityData?.length)fitCities().catch(()=>{});else if(STATE.map)STATE.map.setView([36.1,127.8],7);});
     $("mapCurrent").addEventListener("click",getGeo);
     document.querySelectorAll("[data-map-metric]").forEach(function(button){button.addEventListener("click",function(){selectMapMetric(button.dataset.mapMetric);});});
     document.addEventListener("keydown",function(e){if(e.key==="Escape")setMapFocus(false);});
