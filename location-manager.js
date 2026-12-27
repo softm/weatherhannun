@@ -202,7 +202,7 @@
     status("현재 위치의 추정 주소: "+found.address+" · 지도 데이터 기준이므로 실제 주소와 차이가 있을 수 있습니다.");
   }
   function requestCurrentPosition(explicit=true){
-    if(!canUse())return Promise.resolve(false);
+    if(!canUse()){if(explicit)void import('./location-help-0.4.55.js').then(({showLocationHelp})=>showLocationHelp(window.isSecureContext?{reason:'unsupported'}:{reason:'insecure'},{retry:()=>requestCurrentPosition(true)})).catch(()=>{});return Promise.resolve(false);}
     if(currentPositionRequest){
       if(!explicit)return currentPositionRequest;
       if(currentRequestExplicit){
@@ -241,6 +241,7 @@
           code===3?"위치 확인 시간이 초과되었습니다. 다시 시도하거나 지역을 검색해 주세요.":
           "위치 정보를 가져오지 못했습니다. GPS·네트워크를 확인하거나 지역을 검색해 주세요.";
         status(description);
+        if(explicit)void import('./location-help-0.4.55.js').then(({showLocationHelp})=>showLocationHelp(error,{retry:()=>requestCurrentPosition(true)})).catch(()=>{});
         if(explicit&&$("weatherLocationWelcome")?.open) $("welcomeHelp").textContent=description;
         resolve(false);
       },explicit?
