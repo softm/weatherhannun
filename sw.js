@@ -1,5 +1,5 @@
 "use strict";
-const CACHE="weatherhannun-shell-v117-desktop-nav-share046";
+const CACHE="weatherhannun-shell-v117-desktop-nav-controls049";
 const BASE=self.registration.scope;
 const SHELL=[
   "./link-actions-0.4.46.js",

@@ -19,3 +19,13 @@ html[data-weather-theme="dark"] .national-weather-board{--map-ground:#203e43;--m
 .national-city[data-national-city="5"]{margin-left:-12px}
 .national-city[data-national-city="4"]{width:72px;margin-left:-7px}
 .national-city[data-national-city="4"]>span:not(.national-icon){font-size:9px;letter-spacing:-.6px}
+
+/* softm/hannun-map-web v0.4.49 · b19fe4d88fd69ad1fbbc5f90716c22fd65f4dc9d · src/ui.css (host selectors) */
+#mapCurrent{color:var(--hn-locate-color,#1565c0)}
+#mapReset{color:var(--hn-fit-color,#08755b)}
+#mapFocus:not([aria-pressed=true]){color:var(--hn-surface-icon-color,#6841b8)}
+#mapTools:not([aria-expanded=true]){color:var(--hn-layers-color,#076e87)}
+@media(max-width:1000px){
+.map-buttons > button{flex-shrink:0;min-width:44px;min-height:44px;box-sizing:border-box}
+.map-buttons{align-items:center;gap:4px;flex-wrap:wrap}.map-extra:not([hidden]){flex-wrap:wrap;gap:6px}
+}
