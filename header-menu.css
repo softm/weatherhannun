@@ -48,3 +48,10 @@ body.header-menu-open{overflow:hidden}
   .desktop-quick-nav .nav-button{gap:3px;font-size:12px}
   html:not([data-native-insets="true"]) .desktop-quick-nav{gap:2px;padding-inline:6px}
 }
+
+/* hannun-map-web 0.4.51 · compact navigation · ae0521b916c0b05d338ac2fd3d222d359b23f4e1 */
+#headerMenuDrawer{overscroll-behavior:contain}
+#headerMenuDrawer .header-menu-nav [hidden],#headerMenuDrawer .header-menu-nav[hidden]{display:none}
+#headerMenuDrawer .header-menu-nav .nav-button{min-height:44px;overflow-wrap:anywhere}
+#headerMenuDrawer #headerMenuClose{min-height:44px;min-width:44px}
+

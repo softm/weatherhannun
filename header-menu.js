@@ -8,7 +8,19 @@
   var closeButton=document.getElementById('headerMenuClose');
   if(!button||!drawer||!backdrop||!closeButton)return;
   var lastFocus=null;
+  function syncMenu(){
+    var nav=drawer.querySelector('.header-menu-nav');
+    if(!nav)return;
+    var visible=new Set(Array.from(document.querySelectorAll('.desktop-quick-nav [data-view],.mobile-nav [data-view]'))
+      .filter(function(el){return el.getClientRects().length && getComputedStyle(el).visibility==='visible'})
+      .map(function(el){return el.dataset.view}));
+    var items=Array.from(nav.querySelectorAll('[data-view]'));
+    items.forEach(function(el){el.hidden=visible.has(el.dataset.view)});
+    nav.hidden=items.length>0 && items.every(function(el){return el.hidden});
+  }
+  window.addEventListener('resize',function(){if(drawer.classList.contains('is-open'))syncMenu()});
   function setOpen(open){
+    if(open)syncMenu();
     if(open)lastFocus=document.activeElement;
     drawer.classList.toggle('is-open',open);
     drawer.setAttribute('aria-hidden',String(!open));
