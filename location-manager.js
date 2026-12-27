@@ -288,7 +288,7 @@
     }
     if(permission==="denied"){
       // Never nag on every visit. Allow a manual retry from quick actions.
-      fallback({code:1},false);
+      finishIntro();fallback({code:1},false);
       return;
     }
     if(!introDone())showWelcome("");
