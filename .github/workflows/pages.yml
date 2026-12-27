@@ -63,6 +63,8 @@ jobs:
             -name '*.html' -o -name '*.css' -o -name '*.js' -o \
             -name '*.svg' -o -name '*.webmanifest' -o -name '*.txt' \
           \) -exec cp {} .pages-public/ \;
+          ui_hash=$(cd .pages-public && sha256sum *.js *.html *.css | sha256sum | cut -c1-16)
+          sed -i "s/region056-auto057/region056-auto057-$ui_hash/" .pages-public/sw.js
           cp sitemap.xml .pages-public/
           test -s .pages-public/robots.txt
           cp -R assets data .pages-public/

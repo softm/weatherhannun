@@ -104,6 +104,7 @@
   <script defer src="./startup-briefing.js?v=46"></script>
   <script defer src="./account-header.js?v=9"></script>
   <link rel="preload" as="style" data-hannun-style onload="this.onload=null;this.rel='stylesheet'" href="./mobile-experience.css?v=5">
+<script defer src="./shell-update-0.4.57.js"></script>
 </head>
 <body>
   <div class="hannun-startup" id="hannunStartup" role="status" aria-live="polite" aria-label="날씨한눈 시작 화면"><div class="hannun-startup__card"><span class="hannun-startup__mark" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="m6 13 14-7 14 7-14 7Z"/><path d="m6 20 14 7 14-7M6 27l14 7 14-7"/></svg></span><strong>날씨한눈</strong><p>서비스를 준비하고 있어요</p><span class="hannun-startup__track" aria-hidden="true"><i></i></span></div></div><script>(()=>{const e=document.getElementById('hannunStartup'),s=performance.now();let d=false;const r=()=>[...document.querySelectorAll('link[data-hannun-style]')].every(l=>l.rel==='stylesheet'&&l.sheet);const f=(force=false)=>{if(d)return;if(!force&&!r()){setTimeout(f,50);return}d=true;setTimeout(()=>{e.classList.add('is-ready');setTimeout(()=>e.remove(),320)},Math.max(0,360-(performance.now()-s)))};addEventListener('weatherhannun:data',()=>f(),{once:true});addEventListener('weatherhannun:forecast-result',event=>{if(event.detail?.ok===false)f()});setTimeout(()=>f(true),15000)})();</script>
