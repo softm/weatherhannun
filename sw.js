@@ -1,7 +1,8 @@
 "use strict";
-const CACHE="weatherhannun-shell-v117-desktop-nav-controls049-fit047-menu051-location055-region056";
+const CACHE="weatherhannun-shell-v117-desktop-nav-controls049-fit047-menu051-location055-region056-auto057";
 const BASE=self.registration.scope;
 const SHELL=[
+  "./shell-update-0.4.57.js",
   "./region-fallback-0.4.56.js",
   "./explore-0.4.47.js",
   "./link-actions-0.4.46.js",
@@ -38,8 +39,8 @@ async function warmShell(){
     await cache.put(url,response);
   }));
 }
-self.addEventListener("install",event=>{event.waitUntil(warmShell());self.skipWaiting();});
-self.addEventListener("activate",event=>{event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key!==CACHE).map(key=>caches.delete(key)))));self.clients.claim();});
+self.addEventListener("install",event=>{event.waitUntil(warmShell().then(()=>self.skipWaiting()));});
+self.addEventListener("activate",event=>{event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('weatherhannun-shell-')&&key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim()));});
 self.addEventListener("fetch",event=>{
   const req=event.request;
   if(req.method!=="GET"||new URL(req.url).origin!==self.location.origin)return;
