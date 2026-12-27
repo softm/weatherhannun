@@ -1,5 +1,5 @@
 "use strict";
-const CACHE="weatherhannun-shell-v117-desktop-nav-controls049-fit047-menu051";
+const CACHE="weatherhannun-shell-v117-desktop-nav-controls049-fit047-menu051-location055";
 const BASE=self.registration.scope;
 const SHELL=[
   "./explore-0.4.47.js",
