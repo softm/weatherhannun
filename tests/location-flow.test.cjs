@@ -76,8 +76,12 @@ test("first visit: shows opt-in sheet and does NOT trigger browser prompt before
 test("permission denied: user can opt for manual region without repeated prompting",async()=>{
  const t=boot({permission:"denied"});
  await t.settle();
- assert.equal(t.node("weatherLocationWelcome").open,true);
- t.node("welcomeLater").click();
+ assert.equal(t.node("weatherLocationWelcome").open,false);
+ const recoveries=t.events.filter(e=>e.type==="weatherhannun:region-fallback");
+ assert.equal(recoveries.length,1);
+ assert.equal(recoveries[0].detail.error.code,1);
+ assert.equal(recoveries[0].detail.explicit,false);
+ assert.equal(t.events.some(e=>e.type==="weatherhannun:change-location"),false);
  assert.equal(t.calls.geo,0);
  assert.equal(t.localStorage.getItem("weatherhannun_geo_intro_v1"),"done");
 });

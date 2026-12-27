@@ -201,8 +201,15 @@
     choose(next,"gps");
     status("현재 위치의 추정 주소: "+found.address+" · 지도 데이터 기준이므로 실제 주소와 차이가 있을 수 있습니다.");
   }
+  function fallback(error,explicit){
+    if(explicit){
+      finishIntro();
+      if($("locationDialog")?.open)$("locationDialog").close();
+    }
+    window.dispatchEvent(new CustomEvent("weatherhannun:region-fallback",{detail:{error,explicit}}));
+  }
   function requestCurrentPosition(explicit=true){
-    if(!canUse()){if(explicit)void import('./location-help-0.4.55.js').then(({showLocationHelp})=>showLocationHelp(window.isSecureContext?{reason:'unsupported'}:{reason:'insecure'},{retry:()=>requestCurrentPosition(true)})).catch(()=>{});return Promise.resolve(false);}
+    if(!canUse()){fallback(window.isSecureContext?{reason:'unsupported'}:{reason:'insecure'},explicit);return Promise.resolve(false);}
     if(currentPositionRequest){
       if(!explicit)return currentPositionRequest;
       if(currentRequestExplicit){
@@ -226,7 +233,7 @@
     const request=new Promise(resolve=>{
       navigator.geolocation.getCurrentPosition(function(position){
         const la=position.coords?.latitude,lo=position.coords?.longitude;
-        if(!Number.isFinite(la)||!Number.isFinite(lo)){status("좌표를 확인할 수 없습니다. 지역을 선택해 주세요.");return resolve(false);}
+        if(!Number.isFinite(la)||!Number.isFinite(lo)){status("좌표를 확인할 수 없습니다. 지역을 선택해 주세요.");fallback({code:2},explicit);return resolve(false);}
         // Weather does not require street-level precision: save approximate coordinates.
         const loc={name:"내 현재 위치",lat:Number(la.toFixed(3)),lon:Number(lo.toFixed(3)),source:"gps"};
         finishIntro();choose(loc,"gps");
@@ -241,8 +248,7 @@
           code===3?"위치 확인 시간이 초과되었습니다. 다시 시도하거나 지역을 검색해 주세요.":
           "위치 정보를 가져오지 못했습니다. GPS·네트워크를 확인하거나 지역을 검색해 주세요.";
         status(description);
-        if(explicit)void import('./location-help-0.4.55.js').then(({showLocationHelp})=>showLocationHelp(error,{retry:()=>requestCurrentPosition(true)})).catch(()=>{});
-        if(explicit&&$("weatherLocationWelcome")?.open) $("welcomeHelp").textContent=description;
+        fallback(error,explicit);
         resolve(false);
       },explicit?
         {enableHighAccuracy:true,timeout:12000,maximumAge:0}:
@@ -282,7 +288,7 @@
     }
     if(permission==="denied"){
       // Never nag on every visit. Allow a manual retry from quick actions.
-      if(!introDone())showWelcome("기기 위치 권한이 차단되어 있습니다. 브라우저 설정에서 위치를 허용하거나 지역을 검색하세요.");
+      finishIntro();fallback({code:1},false);
       return;
     }
     if(!introDone())showWelcome("");

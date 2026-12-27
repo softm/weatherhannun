@@ -1,7 +1,8 @@
 "use strict";
-const CACHE="weatherhannun-shell-v117-desktop-nav-controls049-fit047-menu051-location055";
+const CACHE="weatherhannun-shell-v117-desktop-nav-controls049-fit047-menu051-location055-region056";
 const BASE=self.registration.scope;
 const SHELL=[
+  "./region-fallback-0.4.56.js",
   "./explore-0.4.47.js",
   "./link-actions-0.4.46.js",
   "./hourly-explorer-core.js?v=2","./hourly-explorer.js?v=3","./mobile-experience.css?v=5",
