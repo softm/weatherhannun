@@ -45,8 +45,36 @@
     return {icon:'<span class="weather-glyph-fallback" aria-hidden="true">?</span>',name:"날씨 정보 없음",key:"unknown",family:"unknown"};
   }
   function validLocation(loc) { return loc && typeof loc.name==="string" && loc.name.length<90 && finite(Number(loc.lat)) && finite(Number(loc.lon)) && Math.abs(Number(loc.lat))<=90 && Math.abs(Number(loc.lon))<=180; }
+  let weatherRegion,weatherError,weatherPending=false,weatherRevision=0;
+  const previousPlace=storeGet('weatherhannun_location');
+  function weatherFallback(){
+    return weatherRegion??=import('./region-fallback-0.4.56.js').then(({createRegionFallback})=>createRegionFallback({
+      site:'weatherhannun',host:$('map'),
+      read:()=>{const p=STATE.map?.getCenter();return p&&{lat:p.lat,lng:p.lng,zoom:STATE.map.getZoom()}},
+      choices:()=>CITY_LIST.map(c=>({name:c.name,lat:c.lat,lng:c.lon,zoom:12})),
+      retry:()=>window.WeatherLocationManager?.requestCurrentPosition(true),
+      help:()=>import('./location-help-0.4.55.js').then(m=>m.showLocationHelp(weatherError,{retry:()=>window.WeatherLocationManager?.requestCurrentPosition(true)})),
+      move(p,source){
+        cancelCityFit();
+        if(source==='choice')applyLocation({name:p.name,lat:p.lat,lon:p.lng,source:'manual'},true);
+        STATE.map?.setView([p.lat,p.lng],p.zoom,{animate:false});
+      }
+    }));
+  }
+  window.addEventListener('weatherhannun:region-fallback',ev=>{
+    weatherError=ev.detail.error;
+    weatherPending=true;
+    if(ev.detail.explicit||STATE.view==='map')setView('map');
+  });
   function applyLocation(loc, updateUrl, temporary) {
     if(!validLocation(loc))return;
+    if(updateUrl&&!temporary){
+      weatherPending=false;weatherRevision++;
+      weatherFallback().then(region=>{
+        region.cancel();
+        if(loc.source!=='gps')region.remember({lat:loc.lat,lng:loc.lon,name:loc.name,zoom:12});
+      });
+    }
     var previous=STATE.loc,modeChanged=!!previous.temporary!==!!temporary,changed=Number(previous.lat)!==Number(loc.lat)||Number(previous.lon)!==Number(loc.lon);
     var source=loc.source==="gps"?"gps":"manual";
     STATE.loc={temporary:!!temporary,name:String(loc.name).trim().slice(0,75)||"선택 지역",lat:Number(loc.lat),lon:Number(loc.lon),source:source,
@@ -424,7 +452,7 @@
     var openAlerts=view==="notifications";
     if(openAlerts)view="briefing";
     if(!["today","briefing","hourly","weekly","activity","air","map","compare","settings","notifications"].includes(view))return;
-    if(view!=="map")setMapFocus(false);
+    if(view!=="map"){setMapFocus(false);weatherRevision++;weatherRegion?.then(r=>r.cancel());}
     STATE.view=view;
     if($("temporaryLocationNotice"))$("temporaryLocationNotice").hidden=!STATE.loc.temporary||view!=="today";
     document.querySelectorAll(".screen").forEach(function(el){el.classList.toggle("active",el.id==="view-"+view);});
@@ -540,6 +568,14 @@
   async function showMap(){
     loadNationalWeather();
     initMap();
+    const rev=++weatherRevision;
+    weatherFallback().then(region=>{
+      if(!weatherPending||rev!==weatherRevision||!STATE.map)return;
+      weatherPending=false;
+      const old=previousPlace;
+      const legacy=!region.recent()&&old?.source==='manual'&&validLocation(old)&&old.name!==CITY_LIST[0].name?{lat:old.lat,lng:old.lon,zoom:12,label:'최근 탐색 지역 · '+old.name}:null;
+      region.restore(undefined,legacy);
+    });
     refreshMapLayout(true);
     if(STATE.cityData){renderNationalOverview();renderCities();updateMapMarkers();return;}
     if(STATE.mapBusy)return;
