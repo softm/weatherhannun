@@ -68,6 +68,7 @@
   });
   function applyLocation(loc, updateUrl, temporary) {
     if(!validLocation(loc))return;
+    STATE.selectedCityKey=loc.lat+','+loc.lon;
     if(updateUrl&&!temporary){
       weatherPending=false;weatherRevision++;
       weatherFallback().then(region=>{
@@ -502,9 +503,12 @@
   function renderCities(){
     if(!STATE.cityData)return;
     $("cityGrid").innerHTML=STATE.cityData.map(function(x,i){
+      var selected=(STATE.selectedCityKey||STATE.loc.lat+','+STATE.loc.lon)===x.lat+','+x.lon;
+      var at=String(x.observedAt||'').match(/T(\d{2}:\d{2})/);
+      var when=at?at[1]+' 기준':'시각 미확인';
       var sym=weatherSymbol(x.code,x.isDay);
       var alert=x.precipitation>0?"비 "+num(x.precipitation,1)+"mm":x.gust>=35?"돌풍 "+num(x.gust)+"km/h":"특이 신호 없음";
-      return '<button class="city-card" data-city="'+i+'" aria-label="'+safe(x.name+", "+sym.name+", "+num(x.temp)+"도, "+alert+", 지역 예보 보기")+'"><div class="city-top"><span class="city-name">'+safe(x.name)+'</span><span aria-hidden="true">'+sym.icon+'</span></div><span class="city-temp">'+num(x.temp)+'°</span><span class="city-signal '+(x.precipitation>0?'rain':x.gust>=35?'wind':'calm')+'">'+safe(alert)+'</span><span class="city-desc">체감 '+num(x.apparent)+'° · 바람 '+num(x.wind)+'km/h</span></button>';
+      return '<button class="city-card" data-city="'+i+'" aria-pressed="'+selected+'" aria-label="'+safe(x.name+", "+when+", "+sym.name+", "+num(x.temp)+"도, "+alert+", 지역 예보 보기")+'"><div class="city-top"><span class="city-name">'+(selected?'✓ ':'')+safe(x.name)+'</span><span aria-hidden="true">'+sym.icon+'</span></div><span class="city-temp">'+num(x.temp)+'°</span><span class="city-signal '+(x.precipitation>0?'rain':x.gust>=35?'wind':'calm')+'">'+safe(alert)+'</span><span class="city-desc">체감 '+num(x.apparent)+'° · 바람 '+num(x.wind)+'km/h · '+when+'</span></button>';
     }).join("");
     document.querySelectorAll(".city-card[data-city]").forEach(function(btn){btn.addEventListener("click",function(){chooseCity(Number(btn.dataset.city));});});
   }
@@ -545,6 +549,9 @@
   function chooseCity(i){
     cancelCityFit();
     var city=STATE.cityData&&STATE.cityData[i];if(!city)return;
+    weatherPending=false;weatherRevision++;
+    STATE.selectedCityKey=city.lat+','+city.lon;
+    renderCities();
     setMapFocus(false);applyLocation(city,false,true);setView("today");toast(city.name+"의 날씨를 불러옵니다.");
   }
   function updateMapMarkers(){
@@ -587,7 +594,7 @@
       var results=await Promise.allSettled(CITY_LIST.map(function(city){return fetchUnifiedWeather(city,undefined,{allowStale:true});}));
       STATE.cityData=CITY_LIST.map(function(city,i){
         var v=results[i].status==="fulfilled"?results[i].value.weather.current:null;
-        return {name:city.name,lat:city.lat,lon:city.lon,temp:v?.temperature_2m,apparent:v?.apparent_temperature,precipitation:v?.precipitation,wind:v?.wind_speed_10m,gust:v?.wind_gusts_10m,code:v?.weather_code,isDay:v?.is_day};
+        return {name:city.name,lat:city.lat,lon:city.lon,observedAt:v?.time,temp:v?.temperature_2m,apparent:v?.apparent_temperature,precipitation:v?.precipitation,wind:v?.wind_speed_10m,gust:v?.wind_gusts_10m,code:v?.weather_code,isDay:v?.is_day};
       });
       var refreshing=results.some(function(result){return result.status==="fulfilled"&&result.value.fallback;});
       text("mapUpdated","도시별 모델 예보 · "+new Date().toLocaleTimeString("ko-KR",{hour:"2-digit",minute:"2-digit",timeZone:"Asia/Seoul"})+(refreshing?" · 일부 갱신 중":" 갱신"));
