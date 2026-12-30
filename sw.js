@@ -1,7 +1,7 @@
 "use strict";
-const CACHE="weatherhannun-shell-v117-desktop-nav-controls049-fit047-menu051-location055-region056-auto057";
+const CACHE="weatherhannun-shell-v117-desktop-nav-controls049-fit047-menu051-location055-region056-auto057-filter064";
 const BASE=self.registration.scope;
-const SHELL=[
+const SHELL=['./required-filter-0.4.64.js',
   "./shell-update-0.4.57.js",
   "./region-fallback-0.4.56.js",
   "./explore-0.4.47.js",

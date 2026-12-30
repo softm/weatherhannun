@@ -548,4 +548,34 @@
   </dialog>
   <div id="toast" role="status" aria-live="polite" class="toast" hidden></div>
 <script type="module" src="https://softm.github.io/shared/platform/v1/cloudflare-weather-boot.mjs?site=weatherhannun&amp;v=20261113-weather-native-1"></script>
+<style>.national-board-heading .national-map-badge{display:none}</style>
+<script type="module">
+import {mountHannunFilter} from "./required-filter-0.4.64.js";
+const heading=document.querySelector('.national-board-heading')
+const periods=[...document.querySelectorAll('[data-national-period]')]
+const dates=document.getElementById('nationalDates')
+const ui=mountHannunFilter({host:heading,title:'전국날씨 필터',
+ fields:[
+  {key:'day',label:'예보 날짜',options:()=>[...dates.querySelectorAll('button:not(:disabled)')].map((b,i)=>[i?b.dataset.nationalDate:'',b.textContent])},
+  {key:'time',initial:'current',label:'대표 시각',options:periods.map(b=>[b.dataset.nationalPeriod,b.textContent])}
+ ],
+ read:()=>({day:dates.querySelector('button[aria-pressed=true]')===dates.firstElementChild?'':dates.querySelector('button[aria-pressed=true]')?.dataset.nationalDate||'',
+   time:periods.find(b=>b.getAttribute('aria-pressed')==='true')?.dataset.nationalPeriod||'current'}),
+ apply:({day,time})=>{
+   const date=day?[...dates.children].find(b=>b.dataset.nationalDate===day):dates.firstElementChild
+   if(!date||date.disabled)return false
+   date.click()
+   periods.find(b=>b.dataset.nationalPeriod===(day&&time==='current'?'morning':time))?.click()
+ }
+})
+const syncTime=()=>{
+ const day=ui.panel.querySelector('[name=day]'),time=ui.panel.querySelector('[name=time]')
+ if(!day||!time)return
+ time.options[0].disabled=!!day.value
+ if(day.value&&time.value==='current')time.value='morning'
+}
+ui.panel.addEventListener('change',syncTime)
+ui.entry.addEventListener('click',syncTime)
+new MutationObserver(ui.refresh).observe(dates,{childList:true})
+</script>
 </body></html>
