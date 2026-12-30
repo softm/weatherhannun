@@ -16,3 +16,4 @@ jobs:
           node --input-type=module --check < required-filter-0.4.64.js
           grep -Fq 'required-filter-0.4.64.js' index.html
           grep -Fq 'mountHannunFilter(' index.html
+      - run: node --check app.js && node checks/national-filter.cjs

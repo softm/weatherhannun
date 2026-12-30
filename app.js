@@ -652,7 +652,7 @@
     var previous=nationalPayloads?.slice()||Array(cities.length).fill(null);
     var next=previous.slice(),cursor=0,done=0,succeeded=0,failed=0,pending=0;
     nationalPayloads=next;
-    renderNationalWeather();$("nationalTime").textContent='전국 예보를 불러오는 중…';
+    renderNationalWeather();$("nationalTime").textContent+=' · 전국 예보를 불러오는 중…';
     try{
       // Stale last-good values remain visible while the Worker refreshes them.
       // Provider concurrency stays bounded so the nationwide board cannot burst.
@@ -665,14 +665,15 @@
             next[i]=response.weather;succeeded++;if(response.fallback)pending++;
           }catch(error){failed++;}
           done++;renderNationalWeather();
-          $("nationalTime").textContent='전국 예보 조회 중… '+done+'/'+cities.length+'곳';
+          $("nationalTime").textContent+=' · 전국 예보 조회 중… '+done+'/'+cities.length+'곳';
         }
       }));
       if(!succeeded&&!next.some(Boolean))throw new Error('전국 예보 응답을 확인할 수 없습니다.');
       nationalPayloads=next;nationalFetched=Date.now();nationalFailed=failed>0;nationalRefreshPending=pending;
     }catch(error){
       nationalFailed=true;
-      $("nationalTime").textContent='전국 예보 연결 실패'+(next.some(Boolean)?' · 이전 조회 자료 표시':' · 다시 시도해 주세요');
+      renderNationalWeather();
+      $("nationalTime").textContent+=' · 전국 예보 연결 실패'+(next.some(Boolean)?' · 이전 조회 자료 표시':' · 다시 시도해 주세요');
       return;
     }finally{
       nationalBusy=false;$("nationalReload").disabled=false;
